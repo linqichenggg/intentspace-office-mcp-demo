@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {recommendOfficeRooms as recommendCurrentRooms,createOfficeService,officeRooms} from './office-service.js';
-import {historicalDemoReservations,createMeetingState} from './meeting-state.js';
+import {historicalDemoReservations,createHistoricalDemoState,createMeetingState} from './meeting-state.js';
 import {createSimulatedCalendar,runCalendarAgent} from './calendar-service.js';
 import {createGoogleCalendar,normalizeGoogleCalendarEvents} from './google-calendar.js';
 import {parseOfficeIntentWithGpt,parseDayPlanWithGpt,runOfficeImprovementAgent,withLocalApiKey,withDemoApiKey,readApiKey,createDemoAi,requestModel} from './llm.js';
@@ -20,6 +20,7 @@ import {createEquipmentFeedback,feedbackSelection,runEquipmentFeedbackAgent} fro
 import {withMcpClient} from './mcp-client.js';
 import {ApiSession,ReviewComparison} from './session.js';
 import {translator,errorKey} from './ui-i18n.js';
+import {activeArrivalReactions,applyArrivalReaction,arrivalReactionReason} from './arrival-reactions.js';
 
 // Explicit old calendar only for the established conflict regression fixtures.
 const recommendOfficeRooms=(request,bookings,date,options={includeSeeded:true})=>recommendCurrentRooms(request,bookings,date,options);
@@ -2863,8 +2864,7 @@ test('建议设置状态：查看结果时收起设置，离开改善页清理�
   await ui.adminSection('live');assert.equal(ui.get('adminView').classList.contains('improvementReportReady'),false);assert.equal(ui.get('adminView').classList.contains('improvementSettingsOpen'),false);assert.equal(runs(),1);
 });
 
-function arrivalHarness({google=createGoogleCalendar({}),calendarAgent,modelConfig,dayParser,date='2026-11-24',now=()=>new Date(date+'T00:00:00Z')}={}) {
-  const workspace=createMeetingState({rooms:officeRooms,now});
+function arrivalHarness({google=createGoogleCalendar({}),calendarAgent,modelConfig,dayParser,date='2026-11-24',now=()=>new Date(date+'T00:00:00Z'),initialReservations=[],workspace=createMeetingState({rooms:officeRooms,now,initialReservations})}={}) {
   const handler=createOfficeService({workspace,now,proactiveGoogle:google,proactiveModelConfig:modelConfig,calendarAgent,dayParser});
   const base='/api/office/proactive';
   async function request(path=base,body,headers={}) {
@@ -2887,6 +2887,158 @@ function arrivalHarness({google=createGoogleCalendar({}),calendarAgent,modelConf
   const selection=(result,card=result.cards[0])=>({plan_id:result.plan_id,proposal_id:card.id,space_id:card.candidates[0].id,confirmed:true});
   return {date,workspace,base,request,arrival,finished,selection};
 }
+
+const arrivalDesk = state => state.cards.find(card=>card.kind==='desk');
+const reactionFor = (state,reaction,card=arrivalDesk(state)) => ({plan_id:state.plan_id,proposal_id:card.id,reaction,locale:'en'});
+
+test('入室リアクション：設備条件を残し、集中と会話・寒さと暑さを切り替えて日英の理由を返す',()=>{
+  const base=['window'];
+  for (const [reaction,feature] of [['focus','quiet'],['talk','area_connect'],['cold','avoid_cold'],['hot','avoid_hot']]) {
+    assert.deepEqual(applyArrivalReaction(base,reaction),[...base,feature]);
+    assert.deepEqual(applyArrivalReaction([...base,feature],reaction),[...base,feature]);
+  }
+  assert.deepEqual(applyArrivalReaction(['quiet','area_east','avoid_cold'],'talk'),['avoid_cold','area_connect']);
+  assert.deepEqual(applyArrivalReaction(['area_connect','avoid_cold'],'focus'),['avoid_cold','quiet']);
+  assert.deepEqual(applyArrivalReaction(['quiet','avoid_cold'],'hot'),['quiet','avoid_hot']);
+  assert.deepEqual(applyArrivalReaction(['quiet','avoid_hot'],'cold'),['quiet','avoid_cold']);
+  const features=['quiet','avoid_cold'];
+  assert.deepEqual(applyArrivalReaction(features,'other'),features);
+  assert.deepEqual(activeArrivalReactions(features),['focus','cold']);
+  assert.deepEqual(base,['window']);
+  assert.equal(arrivalReactionReason(['focus'],'ja'),'集中できる静かな席を選びました。');
+  assert.equal(arrivalReactionReason(['cold'],'en'),'Prioritized seats with fewer reports of cold.');
+  assert.equal(arrivalReactionReason(['talk','hot'],'en'),'Selected a CONNECT seat for conversation and prioritized seats with fewer reports of heat.');
+  assert.equal(arrivalReactionReason(['other'],'ja'),'前の候補とは別の席を選びました。');
+  assert.equal(arrivalReactionReason([],'ja'),null);
+});
+
+test('入室リアクション：静かな席、CONNECT、体感順、別の席を同じ時間帯で再提案する',async()=>{
+  const {base,request,arrival,finished,workspace}=arrivalHarness({calendarAgent:()=>assert.fail('反応にAgentは不要')});
+  await arrival();
+  let state=await finished();
+  const desk=arrivalDesk(state),meeting=state.cards.find(card=>card.kind==='meeting');
+  assert.deepEqual(desk.reactions,[]);
+  assert.equal(desk.reason,null);
+  for (const reaction of ['focus','talk','cold','other']) {
+    const before=arrivalDesk(state);
+    const response=await request(base+'/react',reactionFor(state,reaction));
+    assert.equal(response.status,200,JSON.stringify(response.body));
+    assert.equal(response.body.status,'ready');
+    assert.equal(response.body.plan_id,state.plan_id);
+    state=response.body;
+    const card=arrivalDesk(state),plan=workspace.getPlan(state.plan_id);
+    const proposal=plan.proposals.find(item=>item.id===card.id);
+    assert.notEqual(card.id,before.id);
+    assert.deepEqual([card.time,card.end_time],[desk.time,desk.end_time]);
+    assert.deepEqual(state.cards.find(item=>item.kind==='meeting'),meeting);
+    assert.ok(card.reason);
+    assert.ok(proposal.candidates.length>0);
+    if (reaction==='focus') {
+      assert.deepEqual(card.reactions,['focus']);
+      assert.ok(proposal.candidates.every(item=>item.features.includes('quiet')&&item.area!=='connect'));
+    } else {
+      assert.ok(proposal.candidates.every(item=>item.area==='connect'));
+    }
+    if (reaction==='talk') assert.deepEqual(proposal.request.features,['area_connect']);
+    if (reaction==='cold') {
+      assert.deepEqual(proposal.request.features,['area_connect','avoid_cold']);
+      assert.deepEqual(proposal.candidates,[...proposal.candidates].sort((a,b)=>compareComfort(a,b,['avoid_cold'])));
+    }
+    if (reaction==='other') {
+      assert.deepEqual(card.reactions,['talk','cold','other']);
+      assert.deepEqual(proposal.request.features,['area_connect','avoid_cold']);
+      assert.ok(proposal.candidates.every(item=>item.id!==before.candidates[0].id));
+    }
+  }
+  const japanese=(await request(base+'?locale=ja')).body;
+  assert.match(arrivalDesk(japanese).reason,/前の候補とは別の席/);
+});
+
+test('入室リアクション：古い提案と会議室・予約済みのカードや不正な入力を拒否し、新しい座席を共有台帳に予約する',async()=>{
+  const {base,request,arrival,finished,selection}=arrivalHarness();
+  await arrival();
+  const initial=await finished();
+  const input=reactionFor(initial,'focus');
+  for (const invalid of [{...input,reaction:'unknown'},{...input,locale:'fr'},{...input,plan_id:'bad'},{...input,space_id:'east-seat-001'}]) {
+    const result=await request(base+'/react',invalid);
+    assert.deepEqual([result.status,result.body.error],[400,'arrival_reaction_invalid']);
+  }
+  const meeting=initial.cards.find(card=>card.kind==='meeting');
+  const rejected=await request(base+'/react',reactionFor(initial,'focus',meeting));
+  assert.deepEqual([rejected.status,rejected.body.error],[409,'arrival_reaction_unavailable']);
+  const results=await Promise.all([request(base+'/react',input),request(base+'/react',input)]);
+  assert.deepEqual(results.map(result=>result.status).sort(),[200,409]);
+  const updated=results.find(result=>result.status===200).body;
+  assert.equal((await request(base+'/react',input)).status,409);
+  assert.equal((await request(base+'/confirm',selection(initial))).status,400);
+  const confirmed=await request(base+'/confirm',selection(updated,arrivalDesk(updated)));
+  assert.equal(confirmed.status,200,JSON.stringify(confirmed));
+  const booking=confirmed.body.booking;
+  assert.equal(booking.proposal_id,arrivalDesk(updated).id);
+  assert.deepEqual(booking.request.features,['quiet']);
+  const worker=(await request('/api/office/workspace')).body.meetings.find(item=>item.id===booking.id);
+  const admin=(await request('/api/office/admin/reservations')).body.items.find(item=>item.id===booking.id);
+  for (const record of [worker,admin]) assert.deepEqual([record.id,record.space_id,record.status],[booking.id,booking.space_id,'reserved']);
+  assert.equal((await request(base+'/react',reactionFor(updated,'other'))).status,409);
+});
+
+test('入室リアクション：CONNECTに空席がなければ元のカードと保存済み計画を維持する',async()=>{
+  const date='2026-11-24',time='09:05',end_time='10:30';
+  const holds=officeRooms.filter(room=>room.area==='connect').map(room=>({
+    id:'hold-'+room.id,space_id:room.id,name:room.name,date,time,end_time,start:545,end:630,people:1,
+    title:'Reserved desk',assigned_to:'other',status:'reserved',source:'admin',
+    request:{date,time,duration:85,people:1,kind:'desk',features:[]}
+  }));
+  const {base,request,arrival,finished,workspace,selection}=arrivalHarness({date,initialReservations:holds});
+  await arrival();
+  const initial=await finished();
+  const plan=workspace.getPlan(initial.plan_id),revision=workspace.currentRevision();
+  const result=await request(base+'/react',reactionFor(initial,'talk'));
+  assert.deepEqual(result,{status:200,body:{...initial,status:'no_match'}});
+  assert.deepEqual((await request()).body,initial);
+  assert.deepEqual(workspace.getPlan(initial.plan_id),plan);
+  assert.equal(workspace.currentRevision(),revision);
+  assert.equal((await request(base+'/confirm',selection(initial))).status,200);
+});
+
+test('入室リアクション：寒がり・暑がり設定は再入室と保存状態に引き継ぎ、解除とデモリセットで消える',async()=>{
+  const local=arrivalHarness();
+  const {base,workspace}=local;
+  await local.arrival();
+  const initial=await local.finished();
+  const focus=(await local.request(base+'/react',reactionFor(initial,'focus'))).body;
+  const cold=(await local.request(base+'/react',reactionFor(focus,'cold'))).body;
+  assert.deepEqual(arrivalDesk(cold).reactions,['focus','cold']);
+  assert.equal(workspace.exportState().arrival_temperature_preference,'cold');
+  await local.arrival();
+  const again=await local.finished();
+  assert.deepEqual(arrivalDesk(again).reactions,['cold']);
+  assert.equal(arrivalDesk(again).reason,'Applied your saved preference to avoid cold.');
+  assert.deepEqual(workspace.getPlan(again.plan_id).proposals[0].request.features,['avoid_cold']);
+
+  const now=()=>new Date(local.date+'T00:00:00Z');
+  const restored=createHistoricalDemoState({rooms:officeRooms,now,previousSnapshot:workspace.snapshot()});
+  const {arrival,finished,request}=arrivalHarness({workspace:restored});
+  await arrival();
+  const resumed=await finished();
+  assert.deepEqual(arrivalDesk(resumed).reactions,['cold']);
+  assert.equal(arrivalDesk((await request(base+'?locale=ja')).body).reason,'寒がり設定を反映しています。');
+  const cleared=(await request(base+'/react',reactionFor(resumed,'cold'))).body;
+  assert.deepEqual(arrivalDesk(cleared).reactions,[]);
+  assert.notEqual(arrivalDesk(cleared).id,arrivalDesk(resumed).id);
+  assert.equal(restored.exportState().arrival_temperature_preference,null);
+  await arrival();
+  assert.deepEqual(arrivalDesk(await finished()).reactions,[]);
+
+  const hot=(await request(base+'/react',reactionFor(await finished(),'hot'))).body;
+  assert.deepEqual(arrivalDesk(hot).reactions,['hot']);
+  assert.equal(restored.exportState().arrival_temperature_preference,'hot');
+  const {instance_id,revision}=restored.snapshot();
+  assert.equal((await request('/api/office/workspace/demo/reset',{confirmed:true,instance_id,revision})).status,200);
+  assert.equal(restored.exportState().arrival_temperature_preference,null);
+  await arrival();
+  assert.deepEqual(arrivalDesk(await finished()).reactions,[]);
+});
 
 test('次の予定：平日は翌日、金曜は予定のある最初の週末か月曜を読み取り専用で表示',async()=>{
   const event=(date,title,extra={})=>({id:title,date,title,status:'active',time:'13:00',end_time:'14:00',timed:true,...extra});

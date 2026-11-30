@@ -6,6 +6,8 @@ import { calendarProposal } from './calendar-service.js';
 import { withMcpClient } from './mcp-client.js';
 import { readApiKey } from './llm.js';
 import { DEFAULT_MODEL, DEMO_AI_MODEL } from './session.js';
+import { activeArrivalReactions, applyArrivalReaction, arrivalReactionReason, arrivalReactions,
+  clearArrivalTemperature, isTemperatureReaction } from './arrival-reactions.js';
 
 const prefix = '/api/office/proactive';
 const localeInput=z.object({locale:z.enum(['ja','en']).default('ja')}).strict();
@@ -16,6 +18,9 @@ const arrivalInput = analysisInput.extend({
 const confirmInput = z.object({
   plan_id:z.string().uuid(), proposal_id:z.string().uuid(), space_id:z.string().min(1).max(100), confirmed:z.literal(true)
 }).strict();
+const reactionInput = localeInput.extend({
+  plan_id:z.string().uuid(), proposal_id:z.string().uuid(), reaction:z.enum(arrivalReactions)
+});
 const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value=>value>='1900-01-01'&&value<='2100-12-31'&&
   Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value);
 const timeField = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -215,7 +220,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       (snapshot.clock.date+' '+snapshot.clock.time >= run.date+' '+run.time) ? run : null;
   }
 
-  function view() {
+  function view(locale) {
     const snapshot = workspace.snapshot(), date = workspace.referenceDate();
     const time = snapshot.clock.date === date ? snapshot.clock.time : '09:00';
     const run = current(snapshot);
@@ -234,6 +239,11 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     }
     const cards = run.cards.map(item => {
       const booking = snapshot.meetings.find(record => record.plan_id === run.planId && record.proposal_id === item.id && !record.deleted && record.status !== 'cancelled');
+      if (item.kind === 'desk') {
+        const reactions = item.reactions ?? [];
+        item = {...item,reactions,reason:arrivalReactionReason(reactions,locale ?? run.locale ?? 'ja',
+          {rememberedTemperature:item.remembered_temperature})};
+      }
       return {...item,...(booking ? {status:'confirmed',booking:{id:booking.id,name:booking.name}} : {})};
     });
     return {...metadata,status:'ready',arrival,plan_id:run.planId,cards,more_events:run.moreEvents};
@@ -258,16 +268,18 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     const duration = Math.min(end-start,480);
     if (duration >= 15) {
       const title = locale === 'en' ? 'Individual workspace' : '個人作業席';
+      const temperature = workspace.arrivalTemperaturePreference();
       const activity = {
         type:'desk',title,date:run.date,time:clock(start),duration,people:1,window_start:null,window_end:null,
-        features:[],participants:[],existing_id:null,unclear:[]
+        features:temperature ? applyArrivalReaction([],temperature) : [],participants:[],existing_id:null,unclear:[]
       };
       const result = await allocateDayPlan(validateDayPlan({activities:[activity],questions:[]},run.date),
         snapshot.meetings,run.date,recommend,{notBefore:run});
       const proposal = result.proposals[0];
       const next = events.find(event => event.blocking && event.time === clock(start+duration));
       proposals.push(proposal);
-      cards.push(card(proposal,title,next ? {title:next.title,time:next.time} : null));
+      cards.push({...card(proposal,title,next ? {title:next.title,time:next.time} : null),
+        reactions:activeArrivalReactions(activity.features),remembered_temperature:Boolean(temperature)});
     }
     for (const event of pending) {
       const proposal = interpreted.get(event.id);
@@ -282,6 +294,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     signal.throwIfAborted();
     run.fingerprint = calendarFingerprint(events);
     run.editRevision = workspace.googleCalendarRevision();
+    run.locale = locale;
     run.planId = proposals.some(item => item.status === 'proposed') ? workspace.savePlan({proposals,questions:[],arrival_origin:true}) : null;
     run.cards = cards;
     run.moreEvents = eligible.length - pending.length;
@@ -344,9 +357,54 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     return workspace.confirm(input,recommend,run.date,{arrivalVerified:true,todayOnly:true});
   }
 
+  async function react(input, signal) {
+    const snapshot = workspace.snapshot(), run = current(snapshot);
+    const state = view(input.locale);
+    if (state.status !== 'ready' || !run || run.planId !== input.plan_id) throw new HttpError(409,'arrival_changed');
+    const selected = state.cards.find(item => item.id === input.proposal_id);
+    if (!selected) throw new HttpError(409,'arrival_changed');
+    if (selected.kind !== 'desk' || selected.status !== 'proposed') throw new HttpError(409,'arrival_reaction_unavailable');
+    const plan = workspace.getPlan(input.plan_id);
+    const previous = plan.proposals.find(item => item.id === selected.id);
+    if (!plan.arrival_origin || previous?.status !== 'proposed' || previous.request?.kind !== 'desk')
+      throw new HttpError(409,'arrival_changed');
+
+    const {time,duration} = previous.request;
+    const temperatureReaction = isTemperatureReaction(input.reaction);
+    // Selecting the active temperature reaction again clears the saved preference.
+    const clear = temperatureReaction && selected.reactions.includes(input.reaction);
+    const temperature = temperatureReaction ? (clear ? null : input.reaction) : workspace.arrivalTemperaturePreference();
+    const features = clear ? clearArrivalTemperature(previous.activity.features) : applyArrivalReaction(previous.activity.features,input.reaction);
+    const activity = {...previous.activity,time,duration,features};
+    const exclude = input.reaction === 'other' ? previous.candidates[0].id : null;
+    const recommendAlternative = async (...args) => {
+      const result = await recommend(...args);
+      return {...result,candidates:result.candidates.filter(item => item.id !== exclude)};
+    };
+    const result = await allocateDayPlan({activities:[activity],questions:[]},snapshot.meetings,run.date,
+      exclude ? recommendAlternative : recommend,{notBefore:snapshot.clock});
+    signal.throwIfAborted();
+    if (current(workspace.snapshot()) !== run || workspace.currentRevision() !== snapshot.revision)
+      throw new HttpError(409,'arrival_changed');
+    const proposal = result.proposals[0];
+    if (proposal.status !== 'proposed') return {...state,status:'no_match'};
+
+    const reactions = activeArrivalReactions(features);
+    if (exclude) reactions.push('other');
+    const replacement = {...card(proposal,selected.title,selected.next_event),reactions,
+      remembered_temperature:!temperatureReaction && selected.remembered_temperature===true};
+    workspace.replaceArrivalProposal(input.plan_id,selected.id,proposal,temperature);
+    run.cards = run.cards.map(item => item.id === selected.id ? replacement : item);
+    if (stored) workspace.saveArrivalRun(run);
+    return view(input.locale);
+  }
+
   async function handler(request) {
     const url = new URL(request.url);
-    if (url.pathname === prefix && request.method === 'GET') return json(view());
+    if (url.pathname === prefix && request.method === 'GET') {
+      const locale = url.searchParams.get('locale');
+      return json(view(locale === 'ja' || locale === 'en' ? locale : undefined));
+    }
     if (url.pathname === prefix+'/next-calendar' && request.method === 'GET') return nextSchedule(request);
     if (url.pathname === prefix+'/calendar')return editCalendar(request,url);
     if (request.method !== 'POST') throw new HttpError(405,'method');
@@ -365,7 +423,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       const input = analysisInput.safeParse(await readJson(request,500));
       if (!input.success) throw new HttpError(400,'arrival_invalid');
       const changed = await checkCalendar(input.data.locale,request.signal,googleAi,configFor(input.data.model));
-      return json(view(),changed ? 202 : 200);
+      return json(view(input.data.locale),changed ? 202 : 200);
     }
     if (url.pathname === prefix+'/refresh') {
       const input=analysisInput.safeParse(await readJson(request,500));
@@ -382,6 +440,11 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       const input = confirmInput.safeParse(await readJson(request,1800));
       if (!input.success) throw new HttpError(400,'confirmation_required');
       return json(await confirm(input.data,request.signal));
+    }
+    if (url.pathname === prefix+'/react') {
+      const input = reactionInput.safeParse(await readJson(request,1800));
+      if (!input.success) throw new HttpError(400,'arrival_reaction_invalid');
+      return json(await react(input.data,request.signal));
     }
     if (url.pathname === prefix+'/google/connect') {
       const input=localeInput.safeParse(await readJson(request,500));

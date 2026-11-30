@@ -1,5 +1,10 @@
 export const messages = {
   ja: {
+    arrivalSeatReasons:{
+      focus:'集中できる静かな席を選び',talk:'会話しやすいCONNECTの席を選び',
+      cold:'寒さの報告が少ない席を優先し',hot:'暑さの報告が少ない席を優先し',
+      other:'前の候補とは別の席を選び',coldRemembered:'寒がり設定を反映してい',hotRemembered:'暑がり設定を反映してい'
+    },
     roomFacilities:'施設・設備',roomDisplayName:'会議室',roomSeatName:'作業席',roomCapacityUnit:'人まで',roomUnknownCapacity:'定員を確認中',
     roomFreeNow:'現在空き（模擬）',roomBookedToday:'現在空き・本日予約あり',roomUnknownStatus:'予約対象外',
     roomEquipmentNote:'設備・環境はデモ用の設定です。企業の実設備は未確認です。',
@@ -111,6 +116,11 @@ export const messages = {
     sample:'入力例',traceNote:'MCPの返却値は元の形式です。画面の表示言語を切り替えても、原データは翻訳・変更しません。'
   },
   en: {
+    arrivalSeatReasons:{
+      focus:'selected a quiet seat for focused work',talk:'selected a CONNECT seat for conversation',
+      cold:'prioritized seats with fewer reports of cold',hot:'prioritized seats with fewer reports of heat',
+      other:'selected a different seat',coldRemembered:'applied your saved preference to avoid cold',hotRemembered:'applied your saved preference to avoid heat'
+    },
     roomFacilities:'Facilities',roomDisplayName:'Meeting room',roomSeatName:'Work seat',roomCapacityUnit:'people maximum',roomUnknownCapacity:'Capacity unverified',
     roomFreeNow:'Free now (simulated)',roomBookedToday:'Free now · bookings today',roomUnknownStatus:'Not bookable',
     roomEquipmentNote:'Equipment and room conditions are demo settings, not a verified company inventory.',
