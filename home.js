@@ -36,6 +36,10 @@ const strings = en ? {
   expiredHint:'Simulate another arrival to check availability again.',error:'Suggestions could not be generated',
   errorHint:'Check the calendar connection or simulate another arrival.',seat:'Seat',room:'Meeting room',
   confirmed:'Booked',confirm:'Confirm booking',choice:'Space',next:'Before the next event',free:'Available in the simulation',
+  seatReactions:'Seat preferences',seatReactionLabels:{focus:'I want to focus',talk:'I want to talk',cold:'I get cold easily',hot:'I get hot easily',other:'Another seat'},
+  clearTemperature:'Clear temperature preference',reactionNoMatch:'No seat matched. Your original suggestion is still available to review.',
+  arrival_reaction_invalid:'The seat preference could not be read. Try again.',
+  arrival_reaction_unavailable:'This seat suggestion can no longer be changed. Review the latest suggestions.',
   noSlot:'No space is available for this time.',needsInput:'Check the attendee count and whether the meeting needs a room.',
   existing:'An existing booking matches this event.',connectFailed:'Google Calendar could not be connected.',
   google_auth:'Google Calendar access has expired. Reconnect it and try again.',
@@ -83,6 +87,10 @@ const strings = en ? {
   expiredHint:'もう一度入室をシミュレーションして、空きを確認してください。',error:'提案を作成できませんでした',
   errorHint:'カレンダーの接続を確認するか、もう一度入室をシミュレーションしてください。',seat:'個人席',room:'会議室',
   confirmed:'予約済み',confirm:'確認して予約',choice:'スペース',next:'次の予定まで',free:'この時間帯に空きがあります（模擬）',
+  seatReactions:'席の希望',seatReactionLabels:{focus:'集中したい',talk:'人と話したい',cold:'少し寒がり',hot:'少し暑がり',other:'別の席'},
+  clearTemperature:'寒さ・暑さの設定を解除',reactionNoMatch:'条件に合う席がありませんでした。元の提案のままです。',
+  arrival_reaction_invalid:'席の希望を読み取れませんでした。もう一度お試しください。',
+  arrival_reaction_unavailable:'この席の提案は変更できません。最新の提案を確認してください。',
   noSlot:'この時間帯に空きがありません。',needsInput:'参加人数や開催方法など、会議室の提案に必要な条件を確認してください。',
   existing:'この予定に合う予約がすでにあります。',connectFailed:'Google Calendar に接続できませんでした。',
   google_auth:'Google Calendar の認証が切れました。再接続してください。',
@@ -291,6 +299,39 @@ async function refreshSchedule(force = false) {
   }
 }
 
+function renderDeskReactions(card, planId) {
+  const reactions = card.reactions ?? [];
+  const controls = node('div','arrivalReactionButtons');
+  controls.setAttribute('role','group');
+  controls.setAttribute('aria-label',strings.seatReactions);
+  const react = reaction => perform(async()=>{
+    const result = await call('/react',{plan_id:planId,proposal_id:card.id,reaction,locale});
+    if (result.status === 'no_match') {
+      notify(strings.reactionNoMatch);
+      return;
+    }
+    selected.delete(card.id);
+    state = result;
+  });
+  for (const [reaction,label] of Object.entries(strings.seatReactionLabels)) {
+    const button = node('button','',label);
+    button.type = 'button';
+    button.dataset.arrivalReaction = reaction;
+    button.setAttribute('aria-pressed',String(reactions.includes(reaction)));
+    button.addEventListener('click',()=>react(reaction));
+    controls.append(button);
+  }
+  const temperature = reactions.find(reaction=>reaction === 'cold' || reaction === 'hot');
+  if (temperature) {
+    const clear = node('button','arrivalClearTemperature',strings.clearTemperature);
+    clear.type = 'button';
+    clear.dataset.arrivalReaction = 'clear';
+    clear.addEventListener('click',()=>react(temperature));
+    controls.append(clear);
+  }
+  return controls;
+}
+
 function renderCards() {
   const cards = state.cards ?? [];
   const planId = state.plan_id;
@@ -329,6 +370,10 @@ function renderCards() {
       ? strings.next+' · '+card.next_event.time+' '+card.next_event.title
       : strings.free;
     article.append(node('p','arrivalBasis',reason));
+    if (!replayMode && card.kind === 'desk') {
+      if (card.reason) article.append(node('p','arrivalReactionReason',card.reason));
+      article.append(renderDeskReactions(card,card.plan_id ?? planId));
+    }
     const actions = node('div','arrivalCardActions');
     const label = node('label','',strings.choice);
     const list = node('select');
@@ -397,7 +442,7 @@ function render() {
   $('refreshCalendarSuggestions').disabled = busy;
   renderCards();
   void refreshSchedule();
-  for (const button of document.querySelectorAll('[data-confirm-arrival]')) button.disabled = busy;
+  for (const button of document.querySelectorAll('[data-confirm-arrival], [data-arrival-reaction]')) button.disabled = busy;
 }
 
 function renderReplay() {
@@ -424,7 +469,7 @@ function refresh(checkOnReturn = false) {
     const checkCalendar = !replayMode && !document.hidden && !busy && state?.google.connected &&
       (checkOnReturn || Date.now() - lastCalendarCheck >= calendarCheckInterval);
     if (checkCalendar) lastCalendarCheck = Date.now();
-    const request = checkCalendar ? call('/check-calendar',{locale},true) : call();
+    const request = checkCalendar ? call('/check-calendar',{locale},true) : call(replayMode?'':'?locale='+locale);
     stateRead = request.then(data=>{state = data;render();}).finally(()=>{stateRead = undefined;});
   }
   return stateRead;

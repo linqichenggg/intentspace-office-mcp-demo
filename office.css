@@ -409,6 +409,12 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
 .arrivalCardActions{display:flex;align-items:flex-end;flex-wrap:wrap;gap:9px;margin-top:4px}
 .arrivalCardActions label{display:grid;gap:4px;font-size:12px;color:var(--muted);min-width:0}
 .arrivalCardActions select,.arrivalCardActions button{min-height:40px}
+.arrivalReactionReason{color:var(--leaf);font-size:13px;line-height:1.55}
+.arrivalReactionButtons{display:flex;flex-wrap:wrap;gap:6px}
+.arrivalReactionButtons button{min-height:36px;padding:6px 10px;font-size:12px}
+.arrivalReactionButtons button[aria-pressed="true"]{background:var(--leaf);border-color:var(--leaf);color:#263420;font-weight:700}
+.arrivalReactionButtons .arrivalClearTemperature{background:transparent;color:var(--muted)}
+.arrivalReactionButtons .arrivalClearTemperature:hover:not(:disabled){background:#fff1c711}
 .nextSchedule{margin-top:22px;padding-top:16px;border-top:1px solid #dbc39645}
 .nextScheduleHeading{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 14px}
 .nextScheduleHeading h2{font-size:16px}

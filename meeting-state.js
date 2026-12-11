@@ -133,7 +133,7 @@ export function createHistoricalDemoState({rooms,now=()=>new Date(),previousSnap
   const workspace=createMeetingState({rooms,now,...(previous?{persisted:{schema_version:1,
     records:previous.reservations.filter(record=>record.source!=='preset'),plans:[],events:previous.events??[],
     clock:previous.clock,employee_calendar:previous.employee_calendar,google_calendar_edits:previous.google_calendar_edits,google_calendar_revision:previous.google_calendar_revision,revision:previous.revision+1,reset_generation:(previous.reset_generation??0)+1,
-    demo_history_initialized:previous.demo_history_initialized,purged_ids:previous.purged_ids??[]}}:{})});
+    demo_history_initialized:previous.demo_history_initialized,purged_ids:previous.purged_ids??[],arrival_temperature_preference:previous.arrival_temperature_preference}}:{})});
   workspace.initializeDemoHistory();
   return workspace;
 }
@@ -154,6 +154,8 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
   let googleCalendarRevision=persisted?.google_calendar_revision??0;
   let arrivalRun=structuredClone(persisted?.arrival_run??null);
   let calendarRun=structuredClone(persisted?.calendar_run??null);
+  const savedTemperature=persisted?.arrival_temperature_preference;
+  let arrivalTemperature=savedTemperature==='cold'||savedTemperature==='hot'?savedTemperature:null;
   function applyGoogleCalendarEdits(entries){
     return entries.map(entry=>({...entry,...googleEdits.get(entry.date+':'+entry.id)}))
       .sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time)||a.id.localeCompare(b.id));
@@ -213,6 +215,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
       ...(r.organizer_reservation_id&&r.status==='reserved'?{attendance_source_changed:linkedMeetingChanged(r)}:{})}));
     const history=records.filter(record=>record.source==='demo_history'),dates=history.map(record=>record.date).sort();
     return structuredClone({instance_id:instanceId,revision,reset_generation:resetGeneration,clock:demoClock,rooms,meetings:ownMeetings(),
+      arrival_temperature_preference:arrivalTemperature,
       current_meetings:own.filter(isCurrent),meeting_history:own.filter(r=>!isCurrent(r)),calendar_revision:employeeCalendar.snapshot().revision,google_calendar_revision:googleCalendarRevision,
       calendar_day_versions:calendarDayVersions(employeeCalendar.snapshot().events),
       purged_ids:[...purgedIds],demo_history_initialized:historyInitialized,demo_history:history.length?{start_date:dates[0],end_date:dates.at(-1),count:history.length,deleted_count:history.filter(record=>record.deleted).length,label:'[DEMO-HISTORY]'}:null,
@@ -232,6 +235,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     records.length=0;events.length=0;plans.clear();seedChanges.clear();operations.clear();clearPreviews.clear();
     employeeCalendar.reset();
     googleEdits.clear();googleCalendarRevision++;arrivalRun=null;calendarRun=null;
+    arrivalTemperature=null;
     includePresets=false;resetGeneration++;revision++;
     batch2Imported=false;insights=null;insightsDirty=true;
     demoClock={date:jstDate(now()),time:'09:00'};
@@ -267,6 +271,15 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     const plan=plans.get(id);
     if(!plan||now().getTime()-plan.created>=30*60000){plans.delete(id);throw new HttpError(409,'plan_expired');}
     return structuredClone(plan);
+  }
+  function replaceArrivalProposal(planId,previousId,proposal,temperature){
+    const plan=getPlan(planId);
+    const index=plan.proposals.findIndex(item=>item.id===previousId);
+    if(!plan.arrival_origin||index<0)throw new HttpError(409,'arrival_changed');
+    plan.proposals[index]=structuredClone(proposal);
+    plans.set(planId,plan);
+    arrivalTemperature=temperature;
+    revision++;
   }
   async function confirm({plan_id,proposal_id,space_id,confirmed},recommend,today,{arrivalVerified=false,todayOnly=false}={}){
     if(confirmed!==true)throw new HttpError(400,'confirmation_required');
@@ -684,14 +697,15 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     const storedPlans=[...plans].filter(([,p])=>now().getTime()-p.created<30*60000).map(([id,p])=>[id,{...p,proposals:p.proposals.map(({trace,excluded,...proposal})=>proposal)}]);
     const state=structuredClone({schema_version:1,instance_id:instanceId,revision,reset_generation:resetGeneration,
       include_presets:includePresets,purged_ids:[...purgedIds],demo_history_initialized:historyInitialized,demo_batch2_imported:batch2Imported,insights,employee_calendar:employeeCalendar.exportState(),google_calendar_edits:[...googleEdits],google_calendar_revision:googleCalendarRevision,arrival_run:arrivalRun,calendar_run:calendarRun,clock:demoClock,records,events,plans:storedPlans,seed_changes:[...seedChanges],operations:[...operations],
-      clear_previews:[...clearPreviews].filter(([,p])=>p.expires>now().getTime())});
+      clear_previews:[...clearPreviews].filter(([,p])=>p.expires>now().getTime()),arrival_temperature_preference:arrivalTemperature});
     while(JSON.stringify(state).length>1500000&&state.plans.length>1)state.plans.shift();
     if(new TextEncoder().encode(JSON.stringify(state)).byteLength>1800000)throw new HttpError(422,'workspace_limit');
     return state;
   }
   return {snapshot,referenceDate,calendar,advanceClock,recordArrival,savePlan,getPlan,confirm,attend,joinableReservations,transition,queryReservations,previewClear,clearRecords,
     applyGoogleCalendarEdits,saveGoogleCalendarEdit,googleCalendarRevision:()=>googleCalendarRevision,
-    getArrivalRun:()=>structuredClone(arrivalRun),saveArrivalRun:run=>{arrivalRun=structuredClone(run);},
+    getArrivalRun:()=>structuredClone(arrivalRun),saveArrivalRun:run=>{arrivalRun=structuredClone(run);},replaceArrivalProposal,
+    arrivalTemperaturePreference:()=>arrivalTemperature,
     getCalendarRun:()=>structuredClone(calendarRun),saveCalendarRun:run=>{calendarRun=structuredClone(run);},
     employeeCalendar:()=>employeeCalendar.snapshot(),changeCalendar(input,options){if(employeeCalendar.change(input,referenceDate(),options))revision++;return employeeCalendar.snapshot();},
     createCalendarExport:input=>employeeCalendar.createExport(input,referenceDate(),now().getTime()),

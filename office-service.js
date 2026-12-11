@@ -507,7 +507,7 @@ export async function handleStoredOfficeRequest(request,storage,{now=()=>new Dat
   writes.push('/api/office/calendar/analyze','/api/office/calendar/export','/api/office/calendar/review',
     '/api/office/insights/decision','/api/office/insights/import-batch');
   if(options.storedProactive){
-    for(const suffix of ['/arrival','/refresh','/check-calendar','/confirm','/google/connect','/google/disconnect'])writes.push(proactive+suffix);
+    for(const suffix of ['/arrival','/refresh','/check-calendar','/confirm','/react','/google/connect','/google/disconnect'])writes.push(proactive+suffix);
     if(request.method==='POST')writes.push(proactive+'/calendar');
   }
   if(path==='/api/office/calendar'){if(request.method==='GET')reads.push(path);else writes.push(path);}
@@ -519,12 +519,14 @@ export async function handleStoredOfficeRequest(request,storage,{now=()=>new Dat
   if(!saved)workspace.reset();
   // Only the workspace load initializes the demo batch; MCP and Agent reads stay read-only.
   const initialized=withDemoHistory&&(path==='/api/office/workspace'||path===proactive)&&workspace.initializeDemoHistory();
+  const before=workspace.currentRevision();
   const service=createOfficeService({...options,now,workspace});
   const response=await service(request);
   if(response.ok&&path==='/api/office/improvements'&&(storage.load()?.version??0)!==(saved?.version??0))throw new HttpError(409,'state_changed');
   // Detection results are saved too, also when only a read (a new day) triggered a run.
   const idempotentProactive=[proactive+'/arrival',proactive+'/check-calendar',proactive+'/refresh'].includes(path);
-  const changedByRequest=writes.includes(path)&&(!idempotentProactive||response.status===202);
+  const changedByRequest=writes.includes(path)&&(!idempotentProactive||response.status===202)
+    &&(path!==proactive+'/react'||workspace.currentRevision()!==before);
   if(response.ok&&(!saved||initialized||changedByRequest||workspace.insightsDirty())){
     if(!storage.commit(saved?.version??0,workspace.exportState()))throw new HttpError(409,'state_changed');
   }
