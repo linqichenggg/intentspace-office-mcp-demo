@@ -523,7 +523,8 @@ export async function handleStoredOfficeRequest(request,storage,{now=()=>new Dat
   const response=await service(request);
   if(response.ok&&path==='/api/office/improvements'&&(storage.load()?.version??0)!==(saved?.version??0))throw new HttpError(409,'state_changed');
   // Detection results are saved too, also when only a read (a new day) triggered a run.
-  const changedByRequest=writes.includes(path)&&(path!==proactive+'/check-calendar'||response.status===202);
+  const idempotentProactive=[proactive+'/arrival',proactive+'/check-calendar',proactive+'/refresh'].includes(path);
+  const changedByRequest=writes.includes(path)&&(!idempotentProactive||response.status===202);
   if(response.ok&&(!saved||initialized||changedByRequest||workspace.insightsDirty())){
     if(!storage.commit(saved?.version??0,workspace.exportState()))throw new HttpError(409,'state_changed');
   }

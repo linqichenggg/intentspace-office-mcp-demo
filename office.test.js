@@ -2884,7 +2884,7 @@ function arrivalHarness({google=createGoogleCalendar({}),calendarAgent,modelConf
     assert.fail('Arrival processing did not complete');
   }
   const arrival=(id=randomUUID())=>request(base+'/arrival',{event_id:id,employee_id:'A',direction:'enter',locale:'en'});
-  const selection=(result,card=result.cards[0])=>({plan_id:result.plan_id,proposal_id:card.id,space_id:card.candidates[0].id,confirmed:true});
+  const selection=(result,card=result.cards[0])=>({plan_id:card.plan_id ?? result.plan_id,proposal_id:card.id,space_id:card.candidates[0].id,confirmed:true});
   return {date,workspace,base,request,arrival,finished,selection};
 }
 
@@ -2985,7 +2985,7 @@ test('当日限定：閲覧できる翌日の予定は編集・取込・場所�
   assert.equal(booked.body.booking.date,date);
 });
 
-test('入室デモ：入室まで提案なし、座席と会議室を提案し、確認時だけ現在のワークスペースへ予約',async()=>{
+test('入室デモ：入室で座席のみを提案し、確認時だけ現在のワークスペースへ予約',async()=>{
   const {workspace,base,request,arrival,finished,selection}=arrivalHarness();
   assert.equal((await request()).body.status,'waiting');
   const id=randomUUID();
@@ -2995,7 +2995,7 @@ test('入室デモ：入室まで提案なし、座席と会議室を提案し�
   assert.equal(ready.arrival.source,'demo');
   assert.equal(ready.clock.time,'09:05');
   assert.deepEqual(ready.cards.map(c=>[c.kind,c.status,c.time,c.end_time]),[
-    ['desk','proposed','09:05','10:30'],['meeting','proposed','10:30','11:00']
+    ['desk','proposed','09:05','10:30']
   ]);
   assert.equal(workspace.snapshot().meetings.length,0);
   assert.equal((await arrival(id)).body.plan_id,ready.plan_id);
@@ -3006,14 +3006,14 @@ test('入室デモ：入室まで提案なし、座席と会議室を提案し�
     assert.equal(result.status,200,JSON.stringify(result));
     assert.equal(result.body.booking.name,card.candidates[0].name);
   }
-  assert.deepEqual((await request()).body.cards.map(c=>c.status),['confirmed','confirmed']);
+  assert.deepEqual((await request()).body.cards.map(c=>c.status),['confirmed']);
   assert.equal((await request(base+'/confirm',selection(ready))).body.reused,true);
-  assert.equal(workspace.snapshot().meetings.length,2);
+  assert.equal(workspace.snapshot().meetings.length,1);
   workspace.resetDemo();
   assert.equal((await request()).body.status,'waiting');
 });
 
-test('入室デモ：自由なタイトルのGoogle日程を読み、変更に合わせて座席と会議室を再計算',async()=>{
+test('Google日程の変更で古い座席を確定できず、座席の再提案は入室で行う',async()=>{
   let start='10:30', readCount=0, modelCalls=0;
   const google={
     status:()=>({configured:true,connected:true,reauthorize:false}),
@@ -3022,7 +3022,7 @@ test('入室デモ：自由なタイトルのGoogle日程を読み、変更に�
       readCount++;
       return normalizeGoogleCalendarEvents(date,[{
         id:'meeting',etag:start,summary:'製品ロードマップの相談',location:'オフィス',
-        start:{dateTime:date+'T'+start+':00+09:00'},end:{dateTime:date+'T'+(start==='10:30'?'11:00':'11:30')+':00+09:00'},
+        start:{dateTime:date+'T'+start+':00+09:00'},end:{dateTime:date+'T11:00:00+09:00'},
         attendees:[{organizer:true,self:true},{},{},{}]
       }]);
     }
@@ -3055,19 +3055,23 @@ test('入室デモ：自由なタイトルのGoogle日程を読み、変更に�
   const first=await finished();
   assert.equal(first.status,'ready',JSON.stringify(first));
   assert.equal(first.arrival.source,'google');
-  assert.deepEqual(first.cards.map(c=>[c.time,c.end_time]),[['09:05','10:30'],['10:30','11:00']]);
+  assert.deepEqual(first.cards.map(c=>[c.time,c.end_time]),[['09:05','10:30']]);
   assert.equal(readCount,1);
-  start='11:00';
+  assert.equal(modelCalls,0);
+  start='10:00';
   const outdated=await request(base+'/confirm',selection(first));
   assert.equal(outdated.status,409);
   assert.equal(outdated.body.error,'arrival_changed');
   assert.equal(workspace.snapshot().meetings.length,0);
+  const checked=await request(base+'/check-calendar',{locale:'en'});
+  assert.equal(checked.body.arrival_status,'stale');
+  assert.deepEqual(checked.body.cards.map(c=>c.kind),['meeting']);
   await arrival();
   const second=await finished();
   assert.equal(second.status,'ready',JSON.stringify(second));
-  assert.deepEqual(second.cards.map(c=>[c.time,c.end_time]),[['09:05','11:00'],['11:00','11:30']]);
-  assert.equal(readCount,3);
-  assert.equal(modelCalls,8);
+  assert.deepEqual(second.cards.map(c=>[c.time,c.end_time]),[['09:05','10:00'],['10:00','11:00']]);
+  assert.equal(readCount,4);
+  assert.equal(modelCalls,4);
 });
 
 test('Google日程の自動更新：件名と説明から人数・設備を読み取り、ホームで確認して予約できる',async()=>{
@@ -3079,7 +3083,7 @@ test('Google日程の自動更新：件名と説明から人数・設備を読�
     status:()=>({configured:true,connected:true,reauthorize:false}),version:()=>1,
     readDay:async date=>normalizeGoogleCalendarEvents(date,items,{includeDescription:true})
   };
-  const {date,base,workspace,request,arrival,finished,selection}=arrivalHarness({google,
+  const {date,base,workspace,request,finished,selection}=arrivalHarness({google,
     modelConfig:async()=>({key:fakeKey,model:'gpt-5.4'}),
     calendarAgent:(client,key,input,options)=>runCalendarAgent(client,key,input,{...options,fetchImpl:async(_url,outbound)=>{
       modelCalls++;
@@ -3099,14 +3103,15 @@ test('Google日程の自動更新：件名と説明から人数・設備を読�
       return Response.json({output:[{type:'message',content:[{type:'output_text',text:'Room checked.'}]}]});
     }})
   });
-  await arrival();
-  assert.equal((await finished()).cards.some(c=>c.kind==='meeting'),false);
+  assert.equal((await request(base+'/check-calendar',{locale:'ja'})).status,202);
+  assert.deepEqual((await finished()).cards,[]);
   assert.equal(modelCalls,0);
   items=[{id:'natural-meeting',etag:'new',summary:title,description:'<b>'+description+'</b>',
     start:{dateTime:date+'T15:00:00+09:00'},end:{dateTime:date+'T15:45:00+09:00'}}];
   assert.equal((await request(base+'/check-calendar',{locale:'ja'})).status,202);
   const ready=await finished();
   assert.equal(ready.status,'ready',JSON.stringify(ready));
+  assert.equal(ready.arrival,undefined);
   const room=ready.cards.find(c=>c.kind==='meeting');
   assert.deepEqual([room.status,room.people,room.time,room.end_time],['proposed',5,'15:00','15:45']);
   assert.ok(room.candidates.length);
@@ -3137,7 +3142,7 @@ test('Google日程の補足：元の日程を保ち、保存した条件で再�
     readDays:async(start,end)=>start<=date&&end>=date?[original]:[]
   };
   const output=(name,args)=>Response.json({output:[{type:'function_call',call_id:name,name,arguments:JSON.stringify(args)}]});
-  const {workspace,base,request,arrival,finished,selection}=arrivalHarness({google,
+  const {workspace,base,request,finished,selection}=arrivalHarness({google,
     modelConfig:async()=>({key:'mock_openai_for_arrival_test_123',model:'gpt-5.4'}),
     calendarAgent:(client,key,input,options)=>runCalendarAgent(client,key,input,{...options,fetchImpl:async(_url,outbound)=>{
       const data=JSON.parse(outbound.body);
@@ -3159,11 +3164,11 @@ test('Google日程の補足：元の日程を保ち、保存した条件で再�
   assert.equal(month.body.source,'google');
   assert.equal(month.body.events[0].id,original.id);
   assert.equal((await request('/api/office/workspace')).body.google_calendar_connected,true);
-  await arrival();
+  assert.equal((await request(base+'/check-calendar',{locale:'en'})).status,202);
   const first=await finished();
   assert.equal(first.status,'ready',JSON.stringify(first));
-  assert.equal(first.cards[1].status,'needs_input');
-  assert.equal(first.cards[1].event_id,original.id);
+  assert.equal(first.cards[0].status,'needs_input');
+  assert.equal(first.cards[0].event_id,original.id);
   const payload={id:original.id,source_version:original.source_version,revision:month.body.revision,date,
     title:original.title,time:'13:15',end_time:'14:00',people:4,format:'in_person',notes:'モニターが必要'};
   assert.equal((await request(base+'/calendar',payload)).status,200);
@@ -3172,15 +3177,14 @@ test('Google日程の補足：元の日程を保ち、保存した条件で再�
   assert.deepEqual([edited.time,edited.people,edited.format,edited.notes],['13:15',4,'in_person','モニターが必要']);
   assert.deepEqual([original.time,original.people,original.format,original.notes],['13:00',null,undefined,undefined]);
   assert.equal((await request()).body.status,'stale');
-  assert.equal((await request(base+'/confirm',selection(first))).status,409);
   assert.equal((await request(base+'/refresh',{locale:'en'})).status,202);
   const revised=await finished();
-  assert.equal(revised.arrival.event_id,first.arrival.event_id);
+  assert.equal(revised.arrival,undefined);
   assert.deepEqual(revised.cards.map(card=>[card.time,card.end_time,card.status]),[
-    ['09:05','13:15','proposed'],['13:15','14:00','proposed']
+    ['13:15','14:00','proposed']
   ]);
   assert.equal(workspace.snapshot().meetings.length,0);
-  const reserved=await request(base+'/confirm',selection(revised,revised.cards[1]));
+  const reserved=await request(base+'/confirm',selection(revised));
   assert.equal(reserved.status,200,JSON.stringify(reserved));
   assert.equal(reserved.body.booking.calendar_event_id,original.id);
   assert.equal(reserved.body.booking.people,4);

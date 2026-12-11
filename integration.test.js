@@ -1223,18 +1223,16 @@ test('公開Googleカレンダー：再読込、ワークスペース分離、�
   assert.equal((await (await call(proactive+'/calendar?start=2026-10-20&end=2026-10-20',other)).json()).error,'google_authorization');
   const check=()=>call(proactive+'/check-calendar',cookie,{locale:'en'},base);
   const readsBeforeArrival=reads;
-  assert.equal((await (await check()).json()).status,'waiting');
-  assert.equal(reads,readsBeforeArrival);
-  const input={event_id:crypto.randomUUID(),employee_id:'A',direction:'enter',locale:'en'};
-  const arrived=await call(proactive+'/arrival',cookie,input,base);
-  assert.equal(arrived.status,202);
-  const original=await arrived.json();
-  assert.equal(original.cards.some(c=>c.kind==='meeting'),false);
-  const versionAfterArrival=own.workspace.load().version;
+  const initialCalendar=await check();
+  assert.equal(initialCalendar.status,202);
+  const empty=await initialCalendar.json();
+  assert.equal(empty.arrival,undefined);
+  assert.deepEqual(empty.cards,[]);
+  assert.equal(reads,readsBeforeArrival+1);
+  const versionAfterCheck=own.workspace.load().version;
   const unchanged=await check();
   assert.equal(unchanged.status,200);
-  assert.equal((await unchanged.json()).plan_id,original.plan_id);
-  assert.equal(own.workspace.load().version,versionAfterArrival);
+  assert.equal(own.workspace.load().version,versionAfterCheck);
 
   const meetingEvent={...a,summary:'[4人] Same-day test',location:'办公室'};
   googleEvents=[meetingEvent,b];
@@ -1245,8 +1243,28 @@ test('公開Googleカレンダー：再読込、ワークスペース分離、�
   const newRoom=withMeeting.cards.find(c=>c.kind==='meeting');
   assert.equal(newRoom.status,'proposed');
   assert.equal(newRoom.time,'13:00');
-  assert.deepEqual(withMeeting.arrival,original.arrival);
+  assert.equal(withMeeting.arrival,undefined);
+  assert.deepEqual(withMeeting.cards.map(c=>c.kind),['meeting']);
   assert.equal(reads,readsBeforeCheck+1);
+  assert.equal((await (await call(office+'/workspace',cookie)).json()).meetings.length,0);
+
+  const input={event_id:crypto.randomUUID(),employee_id:'A',direction:'enter',locale:'en'};
+  const arrived=await call(proactive+'/arrival',cookie,input,base);
+  assert.equal(arrived.status,202);
+  const original=await arrived.json();
+  const seat=original.cards.find(c=>c.kind==='desk');
+  assert.equal(seat.end_time,'13:00');
+  assert.equal(original.cards.find(c=>c.kind==='meeting').id,newRoom.id);
+  assert.notEqual(seat.plan_id,newRoom.plan_id);
+  const versionAfterArrival=own.workspace.load().version;
+  const repeat=await call(proactive+'/arrival',cookie,{...input,event_id:crypto.randomUUID()},base);
+  assert.equal(repeat.status,200);
+  assert.deepEqual((await repeat.json()).cards,original.cards);
+  assert.equal(own.workspace.load().version,versionAfterArrival);
+  const afterArrival=await check();
+  assert.equal(afterArrival.status,200);
+  assert.deepEqual((await afterArrival.json()).cards,original.cards);
+  assert.equal(own.workspace.load().version,versionAfterArrival);
 
   const rescheduled={...fakeEvent(a.id,meetingEvent.summary,'2026-10-20','15:00','16:00'),etag:'moved',location:'office'};
   googleEvents=[rescheduled,b];
@@ -1254,7 +1272,8 @@ test('公開Googleカレンダー：再読込、ワークスペース分離、�
   assert.equal(moved.status,202);
   const updated=await moved.json();
   assert.equal(updated.cards.find(c=>c.kind==='meeting').time,'15:00');
-  const oldChoice={plan_id:withMeeting.plan_id,proposal_id:newRoom.id,space_id:newRoom.candidates[0].id,confirmed:true};
+  assert.equal(updated.cards.find(c=>c.kind==='desk').id,seat.id);
+  const oldChoice={plan_id:newRoom.plan_id,proposal_id:newRoom.id,space_id:newRoom.candidates[0].id,confirmed:true};
   assert.equal((await call(proactive+'/confirm',cookie,oldChoice,base)).status,409);
 
   googleEvents=[{...rescheduled,status:'cancelled'},b];
@@ -1271,14 +1290,14 @@ test('公開Googleカレンダー：再読込、ワークスペース分離、�
   const future=await call(proactive+'/calendar',cookie,supplement(calendar.events[1]),base);
   assert.equal((await future.json()).error,'today_only');
   assert.equal((await call(proactive+'/calendar',cookie,supplement(calendar.events[0]),base)).status,200);
-  assert.equal((await (await call(proactive,cookie)).json()).status,'stale');
+  assert.equal((await (await call(proactive,cookie)).json()).calendar_status,'stale');
   assert.equal((await call(proactive+'/refresh',cookie,{locale:'en'},base)).status,202);
   const reload=await (await call(proactive,cookie)).json();
   const room=reload.cards.find(c=>c.kind==='meeting');
   assert.equal(room.title,a.summary);
   assert.equal(room.status,'proposed');
   assert.equal((await (await call(office+'/workspace',cookie)).json()).meetings.length,0);
-  const bookingAction={plan_id:reload.plan_id,proposal_id:room.id,space_id:room.candidates[0].id,confirmed:true};
+  const bookingAction={plan_id:room.plan_id,proposal_id:room.id,space_id:room.candidates[0].id,confirmed:true};
   assert.equal((await call(proactive+'/confirm',other,bookingAction,base)).status,409);
   const booked=await (await call(proactive+'/confirm',cookie,bookingAction,base)).json();
   assert.equal(booked.booking.title,'Google Calendar');
@@ -1315,7 +1334,7 @@ test('公開Googleカレンダー：再読込、ワークスペース分離、�
   assert.ok(personalRequests>paidRequests);
   assert.equal(demoReservations,quotaAfterDemo);
   assert.equal((await (await call(office+'/workspace',cookie)).json()).meetings.length,1);
-  const confirmAi={plan_id:personalPlan.plan_id,proposal_id:personalRoom.id,space_id:personalRoom.candidates[0].id,confirmed:true};
+  const confirmAi={plan_id:personalRoom.plan_id,proposal_id:personalRoom.id,space_id:personalRoom.candidates[0].id,confirmed:true};
   const result=await (await call(proactive+'/confirm',cookie,confirmAi,base)).json();
   assert.equal(result.booking.title,'Google Calendar');
   assert.ok(result.booking.request.features.includes('monitor'));
@@ -1324,6 +1343,15 @@ test('公開Googleカレンダー：再読込、ワークスペース分離、�
   assert.equal((await call(proactive+'/google/disconnect',cookie,{},base)).status,200);
   assert.equal((await (await call(proactive,cookie)).json()).google.connected,false);
   assert.equal(own.workspace.load().state.arrival_run,null);
+  assert.equal(own.workspace.load().state.calendar_run,null);
+  const demoArrival=await (await call(proactive+'/arrival',other,{...input,event_id:crypto.randomUUID()},base)).json();
+  assert.deepEqual(demoArrival.cards.map(c=>c.kind),['desk']);
+  const [demoSeat]=demoArrival.cards;
+  const confirmSeat={plan_id:demoSeat.plan_id,proposal_id:demoSeat.id,space_id:demoSeat.candidates[0].id,confirmed:true};
+  assert.equal((await (await call(office+'/workspace',other)).json()).meetings.length,0);
+  assert.equal((await call(proactive+'/confirm',other,{...confirmSeat,confirmed:false},base)).status,400);
+  assert.equal((await call(proactive+'/confirm',other,confirmSeat,base)).status,200);
+  assert.equal((await (await call(office+'/workspace',other)).json()).meetings.length,1);
   assert.ok(reads>=5);
 });
 

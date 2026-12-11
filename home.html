@@ -35,11 +35,13 @@
           <span class="arrivalSignal" aria-hidden="true"></span>
           <div>
             <h2 id="arrivalStatus">入室を待っています</h2>
-            <p id="arrivalHint">入室後、日程に合わせて席と会議室を提案します。</p>
+            <p id="arrivalHint">入室すると、日程に合わせて座席を提案します。</p>
           </div>
         </div>
         <p id="arrivalError" class="arrivalError" role="alert" hidden></p>
         <div id="arrivalCards" class="arrivalCards"></div>
+        <p id="calendarSuggestionStatus" class="arrivalBasis" role="status" hidden></p>
+        <button id="refreshCalendarSuggestions" type="button" hidden>会議室の提案を更新する</button>
         <section class="nextSchedule" id="nextSchedule" aria-labelledby="nextScheduleHeading">
           <div class="nextScheduleHeading">
             <h2 id="nextScheduleHeading">次の予定</h2>

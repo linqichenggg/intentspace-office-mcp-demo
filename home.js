@@ -13,7 +13,7 @@ const strings = en ? {
   admin:'Admin',consentContinue:'Continue to Google',consentCancel:'Back',
   modes:'Display mode',officeNavigation:'Office pages',
   consentCloud:'IntentSpace reads event titles, times and meeting details from your primary Google calendar to display schedules and suggest spaces. Calendar content is processed in your browser’s workspace. You can disconnect from this page. Google Calendar remains read-only.',
-  consentLocal:'IntentSpace reads your primary calendar. After arrival, the local Agent sends relevant event titles and descriptions to the configured OpenAI account when generating and updating suggestions. You can disconnect from this page. Google Calendar remains read-only.',
+  consentLocal:'IntentSpace reads your primary calendar. While this page is open, the local Agent sends relevant event titles and descriptions to the configured OpenAI account when generating and updating room suggestions. You can disconnect from this page. Google Calendar remains read-only.',
   schedule:'Next day’s schedule',scheduleLoading:'Loading schedule…',scheduleEmpty:'No events scheduled.',
   scheduleError:'The schedule could not be loaded.',allDay:'All day',
   heading:'Today’s suggestions',manual:'Plan manually',calendar:'Calendar',connect:'Connect Google Calendar',disconnect:'Disconnect',
@@ -24,8 +24,11 @@ const strings = en ? {
   googleAiHint:'Event titles and descriptions used for suggestions are sent to OpenAI.',
   demo_ai_unconfigured:'Demo AI is not configured.',
   demo_ai_quota_exhausted:'Today’s Demo AI quota has been used.',
-  waitingHint:'After you arrive, your schedule will guide seat and room suggestions.',
-  stale:'Meeting details updated',staleHint:'Update suggestions to use your saved changes.',update:'Update suggestions',
+  waitingHint:'When you arrive, your schedule will guide seat suggestions.',
+  stale:'Your schedule changed',staleHint:'Simulate arrival again to find a seat that fits.',update:'Find a seat again',
+  calendarWaiting:'Add a meeting in Google Calendar to see room suggestions here.',
+  calendarReady:'Meeting room suggestions from Google Calendar.',
+  calendarRetry:'Refresh room suggestions',
   supplement:'Add meeting details',linkedReview:'Review your existing booking in manual planning.',
   analyzing:'Reading today’s calendar',analyzingHint:'Checking your schedule and available spaces.',
   ready:'Suggestions are ready',empty:'No suggested bookings for today',arrived:'Arrival at ',
@@ -57,7 +60,7 @@ const strings = en ? {
   admin:'管理者',consentContinue:'Google で続ける',consentCancel:'戻る',
   modes:'表示モード',officeNavigation:'オフィス画面',
   consentCloud:'主カレンダーの件名・時刻・会議情報を、予定表示と場所の提案に使います。予定の情報はこのブラウザーのワークスペース内で処理します。この画面で接続を解除できます。Google Calendar は読み取り専用です。',
-  consentLocal:'主カレンダーの予定を読み取ります。入室後、提案を作成・更新するときに、対象予定の件名と説明を設定済みの OpenAI アカウントへ送信します。この画面で接続を解除できます。Google Calendar は読み取り専用です。',
+  consentLocal:'主カレンダーの予定を読み取ります。この画面を開いている間、会議室の提案を作成・更新するときに、対象予定の件名と説明を設定済みの OpenAI アカウントへ送信します。この画面で接続を解除できます。Google Calendar は読み取り専用です。',
   schedule:'次の予定',scheduleLoading:'カレンダーを確認しています。',scheduleEmpty:'予定はありません。',
   scheduleError:'カレンダーの予定を読み込めませんでした。',allDay:'終日',
   heading:'今日の提案',manual:'手動で予定を組む',calendar:'カレンダー',connect:'Google Calendar を接続',disconnect:'接続を解除',
@@ -68,8 +71,11 @@ const strings = en ? {
   googleAiHint:'提案に使う予定の件名と説明を OpenAI に送信します。',
   demo_ai_unconfigured:'デモ用AIが設定されていません。',
   demo_ai_quota_exhausted:'本日のデモ用AIの利用枠を使い切りました。',
-  waitingHint:'入室後、日程に合わせて席と会議室を提案します。',
-  stale:'予定の条件が更新されました',staleHint:'保存した条件で提案を更新してください。',update:'提案を更新する',
+  waitingHint:'入室すると、日程に合わせて座席を提案します。',
+  stale:'予定が変わりました',staleHint:'もう一度入室をシミュレーションすると、予定に合う座席を探せます。',update:'座席を探し直す',
+  calendarWaiting:'Google Calendar で会議の予定を作成すると、ここで会議室を提案します。',
+  calendarReady:'Google Calendar の予定に基づく会議室の提案です。',
+  calendarRetry:'会議室の提案を更新する',
   supplement:'予定の条件を補う',linkedReview:'手動画面で現在の予約内容を確認してください。',
   analyzing:'今日の予定を確認しています',analyzingHint:'日程とスペースの空きを調べています。',
   ready:'提案が届きました',empty:'今日の予約提案はありません',arrived:'入室 ',
@@ -122,7 +128,7 @@ for (const [id,key] of Object.entries({arrivalHeading:'heading',manualLink:'manu
   connectGoogle:'connect',disconnectGoogle:'disconnect',simulationHeading:'simulation',simulateArrival:'enter',
   nextScheduleHeading:'schedule',nextScheduleStatus:'scheduleLoading',homeAdminLink:'admin',
   calendarConsentTitle:'connect',consentContinue:'consentContinue',consentCancel:'consentCancel',
-  googleAiLabel:'googleAiLabel',googleAiHint:'googleAiHint'})) {
+  googleAiLabel:'googleAiLabel',googleAiHint:'googleAiHint',refreshCalendarSuggestions:'calendarRetry'})) {
   $(id).textContent = strings[key];
 }
 $('clockLabel').firstChild.textContent = strings.clock;
@@ -314,7 +320,7 @@ function renderCards() {
       article.append(node('p','arrivalBasis',messages[card.status] ?? strings.noSlot));
       if(card.status==='needs_input'&&card.event_id&&!linkedReview){
         const link=node('a','arrivalLink',strings.supplement);
-        link.href=manualUrl(state.arrival.date,card.event_id);
+        link.href=manualUrl(state.clock.date,card.event_id);
         article.append(link);
       }
       return article;
@@ -337,7 +343,7 @@ function renderCards() {
     const button = node('button','primary',strings.confirm);
     button.dataset.confirmArrival = '';
     button.addEventListener('click',()=>perform(async()=>{
-      await call('/confirm',{plan_id:planId,proposal_id:card.id,space_id:list.value,confirmed:true});
+      await call('/confirm',{plan_id:card.plan_id ?? planId,proposal_id:card.id,space_id:list.value,confirmed:true});
       await refresh();
     }));
     actions.append(label,button);
@@ -349,18 +355,18 @@ function renderCards() {
 function render() {
   if (!state) return;
   const arrival = state.arrival;
-  const phase = requestingSuggestions?'analyzing':state.status;
+  const phase = requestingSuggestions?'analyzing':(state.arrival_status ?? state.status);
   $('officeDate').textContent = state.clock.date;
   $('officeClock').textContent = state.clock.time;
   $('arrivalStatusPanel').dataset.phase = phase;
-  const heading = phase === 'ready' && !state.cards?.length ? strings.empty : strings[phase];
+  const heading = phase === 'ready' && !state.cards?.some(card=>card.kind==='desk') ? strings.empty : strings[phase];
   if ($('arrivalStatus').textContent !== heading) $('arrivalStatus').textContent = heading;
   const source = replayMode
     ? (state.replay.source === 'synthetic' ? strings.replaySampleSuffix : strings.replaySuffix)
     : (arrival?.source === 'google' ? strings.googleSuffix : strings.sampleSuffix);
   const hint = phase === 'ready'
-    ? strings.arrived+arrival.time+source+(state.more_events ? ' '+strings.more : '')
-    : phase === 'error' ? (state.error ? errorMessage(state.error) : strings.errorHint)
+    ? strings.arrived+arrival.time+source
+    : phase === 'error' ? (state.arrival_error || state.error ? errorMessage(state.arrival_error ?? state.error) : strings.errorHint)
     : replayMode && phase === 'waiting' ? strings.replayWaiting : strings[phase+'Hint'];
   if ($('arrivalHint').textContent !== hint) $('arrivalHint').textContent = hint;
   if (replayMode) {
@@ -372,7 +378,7 @@ function render() {
   }
   const {google} = state;
   $('manualLink').href = manualUrl(google.connected?state.clock.date:null);
-  $('simulateArrival').textContent = state.status==='stale'?strings.update:strings.enter;
+  $('simulateArrival').textContent = phase==='stale'?strings.update:strings.enter;
   $('calendarSource').textContent = google.connected ? strings.linked : google.reauthorize ? strings.reconnect : strings.demo;
   $('connectGoogle').hidden = !google.configured || google.connected;
   $('disconnectGoogle').hidden = !google.connected && !google.reauthorize;
@@ -381,6 +387,14 @@ function render() {
   $('simulateArrival').disabled = busy || phase === 'analyzing';
   $('connectGoogle').disabled = busy || phase === 'analyzing';
   $('disconnectGoogle').disabled = busy || phase === 'analyzing';
+  const calendarStatus = $('calendarSuggestionStatus');
+  const calendarMessage = state.calendar_status === 'error' ? errorMessage(state.calendar_error)
+    : state.cards?.some(card=>card.kind==='meeting')
+      ? strings.calendarReady+(state.more_events ? ' '+strings.more : '') : strings.calendarWaiting;
+  calendarStatus.hidden = !google.connected;
+  if (calendarStatus.textContent !== calendarMessage) calendarStatus.textContent = calendarMessage;
+  $('refreshCalendarSuggestions').hidden = !google.connected || state.calendar_status !== 'error';
+  $('refreshCalendarSuggestions').disabled = busy;
   renderCards();
   void refreshSchedule();
   for (const button of document.querySelectorAll('[data-confirm-arrival]')) button.disabled = busy;
@@ -408,7 +422,6 @@ function renderReplay() {
 function refresh(checkOnReturn = false) {
   if (!stateRead) {
     const checkCalendar = !replayMode && !document.hidden && !busy && state?.google.connected &&
-      state.arrival?.source === 'google' && ['ready','stale','expired'].includes(state.status) &&
       (checkOnReturn || Date.now() - lastCalendarCheck >= calendarCheckInterval);
     if (checkCalendar) lastCalendarCheck = Date.now();
     const request = checkCalendar ? call('/check-calendar',{locale},true) : call();
@@ -441,10 +454,12 @@ $('simulateArrival').addEventListener('click',()=>perform(async()=>{
   selected.clear();
   requestingSuggestions=true;render();
   try{
-    state = state?.status==='stale'
-      ? await call('/refresh',{locale},true)
-      : await call('/arrival',{event_id:crypto.randomUUID(),employee_id:'A',direction:'enter',locale},true);
+    state = await call('/arrival',{event_id:crypto.randomUUID(),employee_id:'A',direction:'enter',locale});
   }finally{requestingSuggestions=false;}
+}));
+$('useGoogleAi').addEventListener('change',()=>{lastCalendarCheck=0;});
+$('refreshCalendarSuggestions').addEventListener('click',()=>perform(async()=>{
+  state = await call('/refresh',{locale},true);
 }));
 $('resetArrivalReplay').addEventListener('click',()=>perform(async()=>{
   selected.clear();
