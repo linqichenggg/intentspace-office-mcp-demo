@@ -1,5 +1,5 @@
 import {layoutAreas,layoutPosition,layoutSeats,renderOfficeLayout} from './office-layout.js';
-import {summarizeEnterpriseComfort,comfortOrder,compareComfort} from './seat-comfort.js';
+import {rankArrivalSeats,summarizeEnterpriseComfort,comfortOrder,compareComfort} from './seat-comfort.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -3447,4 +3447,171 @@ test('Google Calendar OAuth：state と PKCE、バックグラウンド用更新
   assert.equal(calls,4);
   google.disconnect();
   await assert.rejects(google.readDay(date),{message:'google_authorization'});
+});
+
+function calendarScenario() {
+  let items=[];
+  const google={status:()=>({configured:true,connected:true,reauthorize:false}),version:()=>1,
+    readDay:async date=>normalizeGoogleCalendarEvents(date,items)};
+  const harness=arrivalHarness({google,modelConfig:()=>null});
+  const {base,request,date}=harness;
+  const event=(time='13:00',end='14:00',day=date,id='planning',people=4)=>({
+    id,summary:'['+people+'人] Planning',location:'office',
+    start:{dateTime:day+'T'+time+':00+09:00'},end:{dateTime:day+'T'+end+':00+09:00'}
+  });
+  const check=async(extra={})=>(await request(base+'/check-calendar',{locale:'en',...extra})).body;
+  return {...harness,event,set:(...events)=>{items=events;},check};
+}
+
+test('会議室の取消後は古い提案を破棄し、同じ予定に再予約できる',async()=>{
+  const {base,request,event,set,check,selection,finished}=calendarScenario();
+  set(event());
+  const first=await check();
+  assert.deepEqual(first.cards[0].evidence.tools,['search_spaces','query_reservations']);
+  assert.equal(first.cards[0].evidence.model,false);
+  const {booking}=(await request(base+'/confirm',selection(first))).body;
+  await request('/api/office/transition',{meeting_id:booking.id,action:'cancel'});
+  assert.equal((await finished()).cards.length,0);
+  const second=await check();
+  assert.notEqual(first.plan_id,second.plan_id);
+  assert.equal((await request(base+'/confirm',selection(first))).status,409);
+  assert.equal((await request(base+'/confirm',selection(second))).status,200);
+});
+
+test('変更・消失した予定の予約は明示確認でのみ取り消し、復活後の古い操作を拒否する',async()=>{
+  const {base,request,event,set,check,selection,workspace}=calendarScenario();
+  set(event());
+  await request(base+'/confirm',selection(await check()));
+  set(event('15:00','16:00'));
+  const moved=await check();
+  assert.equal(moved.notices[0].moved.time,'15:00');
+  set();
+  const removed=await check();
+  const [{id,version,moved:target}]=removed.notices;
+  assert.equal(target,null);
+  const release=confirmed=>request(base+'/release',{id,version,confirmed});
+  assert.equal((await release(false)).status,400);
+  set(event());
+  assert.equal((await release(true)).status,409);
+  assert.equal(workspace.snapshot().meetings[0].status,'reserved');
+  set();
+  assert.equal((await release(true)).status,200);
+  assert.equal(workspace.snapshot().meetings[0].status,'cancelled');
+  assert.equal((await check()).notices.length,0);
+});
+
+test('終日予定が消えた後の再入室と次の予定の更新',async()=>{
+  const {event,set,arrival,finished,check}=calendarScenario();
+  set(event('09:00','18:00'));
+  await arrival();
+  assert.equal(arrivalDesk(await finished()),undefined);
+  set(event());
+  assert.equal((await check()).arrival_status,'stale');
+  await arrival();
+  const desk=arrivalDesk(await finished());
+  assert.equal(desk.next_event.time,'13:00');
+  set();
+  const revised=arrivalDesk(await check());
+  assert.equal(revised.next_event,null);
+  assert.equal(revised.id,desk.id);
+});
+
+test('別の席は選択中の第2候補と既に断った席を除外する',async()=>{
+  const {arrival,finished,request,base}=arrivalHarness();
+  await arrival();
+  const first=await finished(), secondId=arrivalDesk(first).candidates[1].id;
+  const swap=(state,space_id)=>request(base+'/react',{...reactionFor(state,'other'),space_id});
+  assert.equal((await swap(first,'unknown')).status,409);
+  const next=(await swap(first,secondId)).body;
+  const nextId=arrivalDesk(next).candidates[0].id;
+  assert.notEqual(nextId,secondId);
+  const last=(await swap(next,nextId)).body;
+  assert.ok(arrivalDesk(last).candidates.every(c=>![secondId,nextId].includes(c.id)));
+});
+
+test('先の会議は選択日だけを確認し、当日の座席、時計、手動予約の制限を保つ',async()=>{
+  const {date,event,set,request,base,arrival,finished,check,selection,workspace}=calendarScenario();
+  const future='2026-12-24';
+  set(event('13:00','14:00',future));
+  await arrival();
+  const seat=arrivalDesk(await finished());
+  const result=await check({date:future});
+  assert.equal(arrivalDesk(result).id,seat.id);
+  const room=result.cards.find(c=>c.kind==='meeting');
+  assert.equal(room.date,future);
+  assert.equal((await check({date:'2026-12-25'})).error,'date_range');
+  assert.equal((await check({date:'2026-11-23'})).error,'date_range');
+  const choice=selection(result,room);
+  assert.equal((await request('/api/office/confirm',choice)).status,409);
+  set();
+  assert.equal((await request(base+'/confirm',choice)).status,409);
+  set(event('13:00','14:00',future));
+  const confirmation=await request(base+'/confirm',choice);
+  assert.equal(confirmation.body.booking.date,future);
+  assert.equal(workspace.referenceDate(),date);
+  assert.equal((await check()).cards.length,1);
+});
+
+test('個人予定12件の後の会議を提案し、13件以上の会議はページごとに確認する',async()=>{
+  const {date,event,set,check}=calendarScenario();
+  const hm=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+  const blocks=people=>Array.from({length:12},(_,i)=>event(hm(540+i*15),hm(555+i*15),date,'block'+i,people));
+  set(...blocks(1),event());
+  const first=await check();
+  assert.equal(first.cards[0].time,'13:00');
+  assert.equal(first.more_events,0);
+  set(...blocks(3),event());
+  assert.equal((await check()).more_events,1);
+  const second=await check({page:1});
+  assert.equal(second.cards.length,1);
+  assert.equal(second.cards[0].time,'13:00');
+  assert.equal(second.more_events,0);
+});
+
+test('模擬環境による席の比較は空き候補の範囲内で動作し、予約と確定を分離する',async()=>{
+  const {request,arrival,finished,base,selection,workspace}=arrivalHarness();
+  await arrival();
+  const initial=await finished();
+  const rank=(state,scenario)=>request(base+'/react',{...reactionFor(state,'ranking'),ranking:{scenario,history:true}});
+  assert.equal((await rank(initial,'invalid')).status,400);
+  const eastBusy=(await rank(initial,'east_busy')).body;
+  const west=arrivalDesk(eastBusy).candidates[0];
+  assert.equal(west.area,'west');
+  assert.deepEqual(west.simulation,{celsius:24,decibels:38});
+  assert.equal(west.visits,0);
+  const westBusy=(await rank(eastBusy,'west_busy')).body;
+  const east=arrivalDesk(westBusy).candidates[0];
+  assert.equal(east.area,'east');
+  assert.equal(workspace.snapshot().meetings.length,0);
+  assert.equal((await request(base+'/confirm',selection(initial))).status,409);
+  assert.equal((await request(base+'/confirm',selection(westBusy))).body.booking.space_id,east.id);
+});
+
+test('利用履歴の優先は明示選択時のみ。キャンセル、他者、履歴範囲外は数えない',()=>{
+  const seats=[{id:'a',area:'west'},{id:'b',area:'west'}];
+  const visit={request:{kind:'desk'},source:'employee',assigned_to:'A',date:'2026-12-12',time:'10:00',status:'completed',space_id:'b'};
+  const history=[visit,{...visit,space_id:'a',status:'cancelled'},{...visit,space_id:'a',assigned_to:'other'},
+    ...Array(19).fill({...visit,space_id:'c'}),{...visit,space_id:'a',date:'2026-11-01'}];
+  const rank=enabled=>rankArrivalSeats(seats,[],{scenario:'off',history:enabled},history);
+  assert.deepEqual(rank(false),seats);
+  assert.deepEqual(rank(true).map(s=>[s.id,s.visits]),[['b',1],['a',0]]);
+});
+
+test('Googleの変更後は古い時刻補足で新しい予定を上書きしない',async()=>{
+  const {date,workspace}=calendarScenario();
+  const original={date,id:'test',source_version:'v1',time:'13:00',end_time:'14:00'};
+  workspace.saveGoogleCalendarEdit(date,original.id,{time:'13:15',source_version:original.source_version});
+  assert.equal(workspace.applyGoogleCalendarEdits([original])[0].time,'13:15');
+  const changed={...original,source_version:'v2',time:'15:00',end_time:'16:00'};
+  assert.deepEqual(workspace.applyGoogleCalendarEdits([changed]),[changed]);
+});
+
+test('将来の会議室を確認中も今日の個人席と重なる新しい予定を検知する',async()=>{
+  const {arrival,finished,event,set,check}=calendarScenario();
+  await arrival();
+  assert.equal(arrivalDesk(await finished()).status,'proposed');
+  set(event('10:00','11:00'),event('13:00','14:00','2026-11-25','future'));
+  const result=await check({date:'2026-11-25'});
+  assert.equal(result.arrival_status,'stale');
+  assert.deepEqual(result.cards.map(card=>card.date),['2026-11-25']);
 });

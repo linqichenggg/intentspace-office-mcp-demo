@@ -507,7 +507,7 @@ export async function handleStoredOfficeRequest(request,storage,{now=()=>new Dat
   writes.push('/api/office/calendar/analyze','/api/office/calendar/export','/api/office/calendar/review',
     '/api/office/insights/decision','/api/office/insights/import-batch');
   if(options.storedProactive){
-    for(const suffix of ['/arrival','/refresh','/check-calendar','/confirm','/react','/google/connect','/google/disconnect'])writes.push(proactive+suffix);
+    for(const suffix of ['/arrival','/refresh','/check-calendar','/confirm','/release','/react','/google/connect','/google/disconnect'])writes.push(proactive+suffix);
     if(request.method==='POST')writes.push(proactive+'/calendar');
   }
   if(path==='/api/office/calendar'){if(request.method==='GET')reads.push(path);else writes.push(path);}

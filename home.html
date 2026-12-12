@@ -39,8 +39,18 @@
           </div>
         </div>
         <p id="arrivalError" class="arrivalError" role="alert" hidden></p>
+        <div id="roomDay" class="roomDay" hidden>
+          <label><span id="roomDayLabel">会議室の提案日</span> <input type="date" id="roomDate" required></label>
+          <button type="button" id="roomToday">今日</button>
+        </div>
+        <div id="bookingNotices" aria-live="polite"></div>
         <div id="arrivalCards" class="arrivalCards"></div>
         <p id="calendarSuggestionStatus" class="arrivalBasis" role="status" hidden></p>
+        <div id="roomPages" class="roomDay" hidden>
+          <button id="previousRooms" type="button">前の予定</button>
+          <span id="pageLabel"></span>
+          <button id="nextRooms" type="button">次の予定</button>
+        </div>
         <button id="refreshCalendarSuggestions" type="button" hidden>会議室の提案を更新する</button>
         <section class="nextSchedule" id="nextSchedule" aria-labelledby="nextScheduleHeading">
           <div class="nextScheduleHeading">

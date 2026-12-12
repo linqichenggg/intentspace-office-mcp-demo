@@ -12,8 +12,8 @@ const replayMode = location.pathname === '/arrival-replay';
 const strings = en ? {
   admin:'Admin',consentContinue:'Continue to Google',consentCancel:'Back',
   modes:'Display mode',officeNavigation:'Office pages',
-  consentCloud:'IntentSpace reads event titles, times and meeting details from your primary Google calendar to display schedules and suggest spaces. Calendar content is processed in your browser’s workspace. You can disconnect from this page. Google Calendar remains read-only.',
-  consentLocal:'IntentSpace reads your primary calendar. While this page is open, the local Agent sends relevant event titles and descriptions to the configured OpenAI account when generating and updating room suggestions. You can disconnect from this page. Google Calendar remains read-only.',
+  consentCloud:'IntentSpace reads event titles, times and meeting details from your primary Google calendar to display schedules and suggest spaces. The server stores suggestion titles and edits in a workspace linked to this browser. Disconnecting clears these suggestions and edits. Simulated bookings remain. Google Calendar remains read-only.',
+  consentLocal:'IntentSpace reads your primary calendar. While this page is open, the local Agent sends relevant event titles, descriptions, locations, times, headcounts and booking details to the configured OpenAI account when generating and updating room suggestions. You can disconnect from this page. Google Calendar remains read-only.',
   schedule:'Next day’s schedule',scheduleLoading:'Loading schedule…',scheduleEmpty:'No events scheduled.',
   scheduleError:'The schedule could not be loaded.',allDay:'All day',
   heading:'Today’s suggestions',manual:'Plan manually',calendar:'Calendar',connect:'Connect Google Calendar',disconnect:'Disconnect',
@@ -21,7 +21,7 @@ const strings = en ? {
   linked:'Google Calendar connected',reconnect:'Reconnect Google Calendar',waiting:'Waiting for arrival',
   googleAiLabel:'Analyze events with Demo AI',
   personalAiLabel:'Analyze events with my API Key',
-  googleAiHint:'Event titles and descriptions used for suggestions are sent to OpenAI.',
+  googleAiHint:'OpenAI receives titles, descriptions, locations, times, headcounts and booking details for the selected date.',
   demo_ai_unconfigured:'Demo AI is not configured.',
   demo_ai_quota_exhausted:'Today’s Demo AI quota has been used.',
   waitingHint:'When you arrive, your schedule will guide seat suggestions.',
@@ -31,7 +31,7 @@ const strings = en ? {
   calendarRetry:'Refresh room suggestions',
   supplement:'Add meeting details',linkedReview:'Review your existing booking in manual planning.',
   analyzing:'Reading today’s calendar',analyzingHint:'Checking your schedule and available spaces.',
-  ready:'Suggestions are ready',empty:'No suggested bookings for today',arrived:'Arrival at ',
+  ready:'Suggestions are ready',empty:'No seat available today',arrived:'Arrival at ',
   sampleSuffix:' · Sample calendar',googleSuffix:' · Google Calendar',expired:'Suggestions expired',
   expiredHint:'Simulate another arrival to check availability again.',error:'Suggestions could not be generated',
   errorHint:'Check the calendar connection or simulate another arrival.',seat:'Seat',room:'Meeting room',
@@ -63,8 +63,8 @@ const strings = en ? {
 } : {
   admin:'管理者',consentContinue:'Google で続ける',consentCancel:'戻る',
   modes:'表示モード',officeNavigation:'オフィス画面',
-  consentCloud:'主カレンダーの件名・時刻・会議情報を、予定表示と場所の提案に使います。予定の情報はこのブラウザーのワークスペース内で処理します。この画面で接続を解除できます。Google Calendar は読み取り専用です。',
-  consentLocal:'主カレンダーの予定を読み取ります。この画面を開いている間、会議室の提案を作成・更新するときに、対象予定の件名と説明を設定済みの OpenAI アカウントへ送信します。この画面で接続を解除できます。Google Calendar は読み取り専用です。',
+  consentCloud:'主カレンダーの件名・時刻・会議情報を、予定表示と場所の提案に使います。提案に使った件名や補足内容は、このブラウザーに紐づくサーバー上のワークスペースに保存されます。接続を解除すると提案と補足は消去され、模擬予約は残ります。Google Calendar は読み取り専用です。',
+  consentLocal:'主カレンダーの予定を読み取ります。この画面を開いている間、会議室の提案を作成・更新するときに、対象予定の件名・説明・場所・時刻・人数と予約情報を設定済みの OpenAI アカウントへ送信します。この画面で接続を解除できます。Google Calendar は読み取り専用です。',
   schedule:'次の予定',scheduleLoading:'カレンダーを確認しています。',scheduleEmpty:'予定はありません。',
   scheduleError:'カレンダーの予定を読み込めませんでした。',allDay:'終日',
   heading:'今日の提案',manual:'手動で予定を組む',calendar:'カレンダー',connect:'Google Calendar を接続',disconnect:'接続を解除',
@@ -72,7 +72,7 @@ const strings = en ? {
   linked:'Google Calendar 接続済み',reconnect:'Google Calendar を再接続',waiting:'入室を待っています',
   googleAiLabel:'デモ用AIで日程を分析',
   personalAiLabel:'自分のAPI Keyで日程を分析',
-  googleAiHint:'提案に使う予定の件名と説明を OpenAI に送信します。',
+  googleAiHint:'選択日の予定の件名・説明・場所・時刻・人数と予約情報を OpenAI に送信します。',
   demo_ai_unconfigured:'デモ用AIが設定されていません。',
   demo_ai_quota_exhausted:'本日のデモ用AIの利用枠を使い切りました。',
   waitingHint:'入室すると、日程に合わせて座席を提案します。',
@@ -82,7 +82,7 @@ const strings = en ? {
   calendarRetry:'会議室の提案を更新する',
   supplement:'予定の条件を補う',linkedReview:'手動画面で現在の予約内容を確認してください。',
   analyzing:'今日の予定を確認しています',analyzingHint:'日程とスペースの空きを調べています。',
-  ready:'提案が届きました',empty:'今日の予約提案はありません',arrived:'入室 ',
+  ready:'提案が届きました',empty:'今日の個人席の提案はありません',arrived:'入室 ',
   sampleSuffix:' ・ サンプル日程',googleSuffix:' ・ Google Calendar',expired:'提案の有効期限が切れました',
   expiredHint:'もう一度入室をシミュレーションして、空きを確認してください。',error:'提案を作成できませんでした',
   errorHint:'カレンダーの接続を確認するか、もう一度入室をシミュレーションしてください。',seat:'個人席',room:'会議室',
@@ -123,9 +123,15 @@ let renderedCards = '';
 let renderedReplayEvents = '';
 let scheduleKey = '', scheduleRequest = 0;
 const selected = new Map();
+let roomDate, roomPage=0;
+const calendarBody=()=>({locale,date:roomDate,page:roomPage});
+const keptNotices=new Set();
+let renderedNotices='';
+const dayLabel=date=>date===state.clock.date ? (en?'Today':'今日') : date;
 const errorMessage = code => {
   if (code === 'google_authorization') return strings.google_auth;
-  if (['room_conflict','personal_conflict','state_changed','past_time','plan_expired'].includes(code)) return strings.conflict;
+  if (code==='date_range') return t('date_range');
+  if (['cancelled_replan','room_conflict','personal_conflict','state_changed','past_time','plan_expired'].includes(code)) return strings.conflict;
   return strings[code] ?? strings.failed;
 };
 
@@ -304,8 +310,9 @@ function renderDeskReactions(card, planId) {
   const controls = node('div','arrivalReactionButtons');
   controls.setAttribute('role','group');
   controls.setAttribute('aria-label',strings.seatReactions);
-  const react = reaction => perform(async()=>{
-    const result = await call('/react',{plan_id:planId,proposal_id:card.id,reaction,locale});
+  const react = (reaction,ranking) => perform(async()=>{
+    const space_id=reaction==='other' ? selected.get(card.id)??card.candidates[0].id : undefined;
+    const result = await call('/react',{plan_id:planId,proposal_id:card.id,reaction,locale,space_id,ranking});
     if (result.status === 'no_match') {
       notify(strings.reactionNoMatch);
       return;
@@ -329,7 +336,79 @@ function renderDeskReactions(card, planId) {
     clear.addEventListener('click',()=>react(temperature));
     controls.append(clear);
   }
+  const options=node('details','arrivalRanking');
+  options.open=Boolean(card.ranking);
+  options.append(node('summary','',en?'Simulated environment and seat history':'温度・騒音のシミュレーションと利用履歴'));
+  const scenario=node('select');
+  const scenarios=en?['Off','Typical day','Busy east wing','Busy west wing']:['使用しない','通常時','東エリア混雑','西エリア混雑'];
+  ['off','normal','east_busy','west_busy'].forEach((key,i)=>scenario.add(new Option(scenarios[i],key)));
+  scenario.value=card.ranking?.scenario??'off';
+  const area=node('label','',en?'Simulated readings':'模擬環境');
+  area.append(scenario);
+  const history=node('input');
+  history.type='checkbox';
+  history.checked=card.ranking?.history??false;
+  const preference=node('label');
+  preference.append(history,en?'Prefer familiar seats in ties (last 20 completed desk bookings)':'同条件ならよく使う席を優先（利用済みの直近20件）');
+  const apply=node('button','',en?'Update ranking':'並び替える');
+  apply.dataset.arrivalReaction='ranking';
+  apply.onclick=()=>react('ranking',{scenario:scenario.value,history:history.checked});
+  options.append(area,preference,apply);
+  if (card.ranking?.scenario && card.ranking.scenario!=='off')
+    options.append(node('p','arrivalBasis',en?'Simulated, not sensor readings. Quieter areas closer to your target temperature rank higher.':'実測値ではありません。希望の温度に近く、騒音が少ないエリアを優先します。'));
+  controls.append(options);
   return controls;
+}
+
+function evidenceFor(card) {
+  const details=node('details','arrivalEvidence');
+  details.append(node('summary','',en?'Why this suggestion?':'提案の理由を見る'));
+  const list=node('ul');
+  const add=text=>list.append(node('li','',text));
+  const {model,features,total,tools}=card.evidence;
+  if (card.kind==='meeting') {
+    const source=model ? (en?'AI analysis':'AI による解析') : (en?'Calendar rules':'日程の条件照合');
+    add(source+' · '+card.people+(en?' people':'人'));
+  }
+  const labels={avoid_cold:en?'Less cold':'寒さを避ける',avoid_hot:en?'Less heat':'暑さを避ける',
+    area_connect:en?'Conversation area':'会話エリア'};
+  if (features.length) add((en?'Preferences · ':'条件 ・ ')+features.map(f=>labels[f]??t(f)).join(' / '));
+  if (tools.includes('search_spaces') && tools.includes('query_reservations'))
+    add(en?'MCP checked capacity and space availability against simulated bookings.':'MCP で定員と模擬予約の重複を確認しました。');
+  add(en?total+' matches. Showing up to 12.':total+'件の候補から最大12件を表示しています。');
+  if (card.kind==='meeting') add(en?'Smaller rooms that fit the group are listed first.':'人数に合う定員の小さい会議室から表示します。');
+  details.append(list);
+  if (card.kind==='meeting' && card.candidates.length) details.append(node('p','',card.candidates.slice(0,3)
+    .map(c=>c.name+' ('+c.capacity+(en?' seats':'席')+')').join('  /  ')));
+  return details;
+}
+
+function renderNotices() {
+  const notices=(state.notices??[]).filter(n=>!keptNotices.has(JSON.stringify(n)));
+  const key=JSON.stringify(notices);
+  if (key!==renderedNotices) {
+    renderedNotices=key;
+    $('bookingNotices').replaceChildren(...notices.map(n=>{
+      const article=node('article','arrivalCard bookingNotice');
+      const text=n.moved ? (en?'New meeting time · ':'予定の変更先 ・ ')+n.moved.time+'–'+n.moved.end_time
+        : en?'The event is no longer on this date.':'この日のカレンダーに予定が見つかりません。';
+      const booking=n.name+' · '+n.date+' '+n.time+'–'+n.end_time;
+      article.append(node('h3','',text),node('p','',(en?'Still booked · ':'予約中 ・ ')+booking));
+      const controls=node('div','arrivalCardActions');
+      const cancel=node('button','',en?'Release booking':'模擬予約を取り消す');
+      cancel.onclick=()=>perform(async()=>{
+        if (!window.confirm((en?'Release this simulated booking?':'この模擬予約を取り消しますか？')+'\n'+booking)) return;
+        state=await call('/release',{id:n.id,version:n.version,confirmed:true});
+        state=await call('/check-calendar',calendarBody(),true);
+      });
+      const keep=node('button','',en?'Keep booking':'予約を維持する');
+      keep.onclick=()=>{keptNotices.add(JSON.stringify(n));renderNotices();};
+      controls.append(keep,cancel);
+      article.append(controls);
+      return article;
+    }));
+  }
+  for (const button of $('bookingNotices').querySelectorAll('button')) button.disabled=busy;
 }
 
 function renderCards() {
@@ -342,7 +421,7 @@ function renderCards() {
     const article = node('article','arrivalCard');
     article.dataset.kind = card.kind;
     const head = node('header','arrivalCardHeader');
-    const times = node('span','arrivalTimes',card.time+'–'+card.end_time);
+    const times = node('span','arrivalTimes',(card.date ? dayLabel(card.date)+' · ' : '')+card.time+'–'+card.end_time);
     const kind = node('span','arrivalKind',card.kind === 'desk' ? strings.seat : strings.room);
     head.append(times,kind);
     const title = node('h3','',card.title);
@@ -359,7 +438,7 @@ function renderCards() {
       const linkedReview=card.issues.includes('calendar_booking_changed');
       const messages = {needs_input:linkedReview?strings.linkedReview:strings.needsInput,existing:strings.existing};
       article.append(node('p','arrivalBasis',messages[card.status] ?? strings.noSlot));
-      if(card.status==='needs_input'&&card.event_id&&!linkedReview){
+      if(card.status==='needs_input'&&card.event_id&&!linkedReview&&card.date===state.clock.date){
         const link=node('a','arrivalLink',strings.supplement);
         link.href=manualUrl(state.clock.date,card.event_id);
         article.append(link);
@@ -374,11 +453,16 @@ function renderCards() {
       if (card.reason) article.append(node('p','arrivalReactionReason',card.reason));
       article.append(renderDeskReactions(card,card.plan_id ?? planId));
     }
+    if (card.evidence) article.append(evidenceFor(card));
     const actions = node('div','arrivalCardActions');
     const label = node('label','',strings.choice);
     const list = node('select');
     for (const candidate of card.candidates) {
-      const option = node('option','',candidate.name+(card.kind === 'meeting' ? ' · '+candidate.capacity+(en?' people':'人') : ''));
+      const reading=candidate.simulation;
+      const extra=card.kind==='meeting' ? ' · '+candidate.capacity+(en?' people':'人') :
+        (reading?' · '+reading.celsius+'°C / '+reading.decibels+' dB':'')+
+        (candidate.visits?' · '+candidate.visits+(en?' visits':'回'):'');
+      const option = node('option','',candidate.name+extra);
       option.value = candidate.id;
       list.append(option);
     }
@@ -432,10 +516,24 @@ function render() {
   $('simulateArrival').disabled = busy || phase === 'analyzing';
   $('connectGoogle').disabled = busy || phase === 'analyzing';
   $('disconnectGoogle').disabled = busy || phase === 'analyzing';
+  renderNotices();
+  $('roomDay').hidden=!google.connected;
+  $('roomDate').min=state.clock.date;
+  $('roomDate').max=new Date(Date.parse(state.clock.date)+30*86400000).toISOString().slice(0,10);
+  if (roomDate && roomDate<state.clock.date) {roomDate=undefined;roomPage=0;lastCalendarCheck=0;}
+  const day=roomDate??state.clock.date;
+  if ($('roomDate').value!==day && document.activeElement!==$('roomDate')) $('roomDate').value=day;
+  $('roomDate').disabled=busy;
+  $('roomToday').disabled=busy || (day===state.clock.date && !roomPage);
+  $('arrivalHeading').textContent=day===state.clock.date ? strings.heading : (en?'Space suggestions':'座席・会議室の提案');
+  $('roomPages').hidden=!google.connected || (!state.calendar_page && !state.more_events);
+  $('previousRooms').disabled=busy || !state.calendar_page;
+  $('nextRooms').disabled=busy || !state.more_events;
+  $('pageLabel').textContent=(state.calendar_page+1)+(en?' · Remaining ':' ページ ・ 残り ')+state.more_events;
   const calendarStatus = $('calendarSuggestionStatus');
   const calendarMessage = state.calendar_status === 'error' ? errorMessage(state.calendar_error)
     : state.cards?.some(card=>card.kind==='meeting')
-      ? strings.calendarReady+(state.more_events ? ' '+strings.more : '') : strings.calendarWaiting;
+      ? strings.calendarReady : state.more_events ? strings.more : strings.calendarWaiting;
   calendarStatus.hidden = !google.connected;
   if (calendarStatus.textContent !== calendarMessage) calendarStatus.textContent = calendarMessage;
   $('refreshCalendarSuggestions').hidden = !google.connected || state.calendar_status !== 'error';
@@ -469,8 +567,20 @@ function refresh(checkOnReturn = false) {
     const checkCalendar = !replayMode && !document.hidden && !busy && state?.google.connected &&
       (checkOnReturn || Date.now() - lastCalendarCheck >= calendarCheckInterval);
     if (checkCalendar) lastCalendarCheck = Date.now();
-    const request = checkCalendar ? call('/check-calendar',{locale},true) : call(replayMode?'':'?locale='+locale);
-    stateRead = request.then(data=>{state = data;render();}).finally(()=>{stateRead = undefined;});
+    const request = checkCalendar ? call('/check-calendar',calendarBody(),true) : call(replayMode?'':'?locale='+locale);
+    stateRead = request.then(data=>{
+      if (!replayMode && data.google.connected && !busy) {
+        if (checkCalendar || !state) {
+          roomDate=data.calendar_date;
+          roomPage=data.calendar_page;
+        } else if (roomDate && data.calendar_date!==roomDate && data.clock.date===state.clock.date) {
+          lastCalendarCheck=0;
+          return;
+        }
+      }
+      state=data;
+      render();
+    }).finally(()=>{stateRead = undefined;});
   }
   return stateRead;
 }
@@ -502,9 +612,31 @@ $('simulateArrival').addEventListener('click',()=>perform(async()=>{
     state = await call('/arrival',{event_id:crypto.randomUUID(),employee_id:'A',direction:'enter',locale});
   }finally{requestingSuggestions=false;}
 }));
+if (en) {
+  $('roomDayLabel').textContent='Room suggestions for';
+  $('roomToday').textContent='Today';
+  $('previousRooms').textContent='Previous events';
+  $('nextRooms').textContent='Next events';
+}
+function selectDay(date,page=0) {
+  return perform(async()=>{
+    const result=await call('/check-calendar',{locale,date,page},true);
+    if (result.calendar_date!==date) throw new Error('state_changed');
+    roomDate=date;
+    roomPage=result.calendar_page;
+    state=result;
+    lastCalendarCheck=Date.now();
+  });
+}
+$('roomDate').onchange=()=>{
+  if ($('roomDate').reportValidity()) selectDay($('roomDate').value);
+};
+$('roomToday').onclick=()=>selectDay(state.clock.date);
+$('previousRooms').onclick=()=>selectDay(state.calendar_date,state.calendar_page-1);
+$('nextRooms').onclick=()=>selectDay(state.calendar_date,state.calendar_page+1);
 $('useGoogleAi').addEventListener('change',()=>{lastCalendarCheck=0;});
 $('refreshCalendarSuggestions').addEventListener('click',()=>perform(async()=>{
-  state = await call('/refresh',{locale},true);
+  state = await call('/refresh',calendarBody(),true);
 }));
 $('resetArrivalReplay').addEventListener('click',()=>perform(async()=>{
   selected.clear();
@@ -521,7 +653,10 @@ $('consentContinue').addEventListener('click',()=>perform(async()=>{
   location.assign(result.url);
 }));
 $('disconnectGoogle').addEventListener('click',()=>perform(async()=>{
+  if (!window.confirm(en?'Disconnect and clear calendar suggestions and edits? Simulated bookings will remain.':'接続を解除し、予定の提案と補足を消去しますか？ 模擬予約は残ります。')) return;
   state = await call('/google/disconnect',{});
+  roomDate=undefined;
+  roomPage=0;
   $('useGoogleAi').checked = false;
 }));
 window.addEventListener('pagehide',()=>{apiSession.clear();$('key').value = '';});

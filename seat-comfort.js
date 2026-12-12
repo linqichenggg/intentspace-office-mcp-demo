@@ -77,3 +77,36 @@ export function summarizeEnterpriseComfort({airconRows=[],satisfactionRows=[],sp
         mean_score:Math.round(group.score_total/group.responses*100)/100,period:period(group.dates)}))
     })).sort((a,b)=>(b.hot_reports+b.cold_reports)-(a.hot_reports+a.cold_reports)||a.location.localeCompare(b.location))};
 }
+
+// Illustrative area readings only. No sensor feed or historical temperature inference.
+const simulatedAreas={
+  normal:{east:[23,39],west:[25,42],connect:[24,55]},
+  east_busy:{east:[27,62],west:[24,38],connect:[25,54]},
+  west_busy:{east:[24,38],west:[27,62],connect:[25,54]}
+};
+export const environmentScenarios=['off',...Object.keys(simulatedAreas)];
+
+export function rankArrivalSeats(candidates,features,settings,meetings) {
+  const areaReadings=simulatedAreas[settings.scenario];
+  const visits=new Map();
+  if (settings.history) {
+    const history=meetings.filter(r=>r.status==='completed' && !r.deleted && r.source==='employee' &&
+      r.assigned_to==='A' && r.request?.kind==='desk').sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time)).slice(0,20);
+    for (const record of history) visits.set(record.space_id,(visits.get(record.space_id)??0)+1);
+  }
+  // Keep the original comfort ordering for ties. Re-rank only seats already eligible.
+  const target=features.includes('avoid_cold') ? 25 : features.includes('avoid_hot') ? 22 : 24;
+  const noiseWeight=features.includes('quiet') ? 2 : 1;
+  const score=seat=>{
+    if (!areaReadings) return 0;
+    const reading=areaReadings[seat.area];
+    if (!reading) return Number.MAX_SAFE_INTEGER;
+    const [temperature,noise]=reading;
+    return 5*Math.abs(temperature-target)+noiseWeight*Math.max(0,noise-40);
+  };
+  return candidates.map(seat=>{
+    const reading=areaReadings?.[seat.area];
+    return {...seat,...(reading?{simulation:{celsius:reading[0],decibels:reading[1]}}:{}),
+      ...(settings.history?{visits:visits.get(seat.id)??0}:{})};
+  }).sort((a,b)=>score(a)-score(b)||(b.visits??0)-(a.visits??0));
+}

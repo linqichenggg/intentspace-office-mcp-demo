@@ -435,3 +435,22 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
   .arrivalControls section+section{border-inline-start:0;border-top:1px solid #dbc39645;padding:13px 0 0}
   .arrivalLink{padding-inline:8px;font-size:11px}
 }
+
+/* Calendar review and evidence on the home page */
+.roomDay{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:16px 0 8px}
+.roomDay label{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.roomDay input{width:auto;max-width:100%;color-scheme:dark}
+.roomDay button,.roomDay input{min-height:40px}
+.roomDay[hidden]{display:none}
+.arrivalEvidence{border-block:1px solid #ad81524d;padding:10px 0;font-size:14px;line-height:1.65}
+.arrivalEvidence summary{cursor:pointer;color:var(--water)}
+.arrivalEvidence ul{margin:8px 0 0;padding-inline-start:20px}
+.arrivalEvidence p{margin-top:6px;color:var(--muted)}
+.bookingNotice{margin-top:12px;border-inline-start-color:#edb96a}
+.bookingNotice button{min-height:40px}
+.arrivalRanking{flex-basis:100%;min-width:0;font-size:13px;line-height:1.7}
+.arrivalRanking summary{cursor:pointer;color:var(--muted);padding:5px 0}
+.arrivalRanking label{display:flex;align-items:center;gap:8px;margin:6px 0}
+.arrivalRanking input[type=checkbox]{width:16px;height:16px;flex:none}
+.arrivalRanking select{min-width:0;max-width:100%;width:auto}
+.arrivalRanking p{margin-top:6px}

@@ -157,7 +157,13 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
   const savedTemperature=persisted?.arrival_temperature_preference;
   let arrivalTemperature=savedTemperature==='cold'||savedTemperature==='hot'?savedTemperature:null;
   function applyGoogleCalendarEdits(entries){
-    return entries.map(entry=>({...entry,...googleEdits.get(entry.date+':'+entry.id)}))
+    return entries.map(entry=>{
+      const patch=googleEdits.get(entry.date+':'+entry.id);
+      if (!patch) return entry;
+      // A supplement for an older Google event must never mask a reschedule.
+      const {source_version,...fields}=patch;
+      return source_version!==undefined && source_version!==entry.source_version ? entry : {...entry,...fields};
+    })
       .sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time)||a.id.localeCompare(b.id));
   }
   function saveGoogleCalendarEdit(date,id,patch){
@@ -703,6 +709,8 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     return state;
   }
   return {snapshot,referenceDate,calendar,advanceClock,recordArrival,savePlan,getPlan,confirm,attend,joinableReservations,transition,queryReservations,previewClear,clearRecords,
+    hasCancelledPlan:planId=>records.some(r=>r.plan_id===planId && (r.deleted||r.status==='cancelled')),
+    clearGoogleEdits(){googleEdits.clear();googleCalendarRevision++;revision++;},
     applyGoogleCalendarEdits,saveGoogleCalendarEdit,googleCalendarRevision:()=>googleCalendarRevision,
     getArrivalRun:()=>structuredClone(arrivalRun),saveArrivalRun:run=>{arrivalRun=structuredClone(run);},replaceArrivalProposal,
     arrivalTemperaturePreference:()=>arrivalTemperature,
