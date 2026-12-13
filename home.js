@@ -117,7 +117,7 @@ let state;
 let demoAi = null;
 let busy = false, requestingSuggestions = false;
 let stateRead;
-const calendarCheckInterval = 6000;
+const calendarCheckInterval = 30000;
 let lastCalendarCheck = 0;
 let renderedCards = '';
 let renderedReplayEvents = '';
@@ -125,13 +125,13 @@ let scheduleKey = '', scheduleRequest = 0;
 const selected = new Map();
 let roomDate, roomPage=0;
 const calendarBody=()=>({locale,date:roomDate,page:roomPage});
-const keptNotices=new Set();
+const keptNotices=new Set(), keptRooms=new Set();
 let renderedNotices='';
 const dayLabel=date=>date===state.clock.date ? (en?'Today':'今日') : date;
 const errorMessage = code => {
   if (code === 'google_authorization') return strings.google_auth;
   if (code==='date_range') return t('date_range');
-  if (['cancelled_replan','room_conflict','personal_conflict','state_changed','past_time','plan_expired'].includes(code)) return strings.conflict;
+  if (['record_changed','cancelled_replan','room_conflict','personal_conflict','state_changed','past_time','plan_expired'].includes(code)) return strings.conflict;
   return strings[code] ?? strings.failed;
 };
 
@@ -411,6 +411,18 @@ function renderNotices() {
   for (const button of $('bookingNotices').querySelectorAll('button')) button.disabled=busy;
 }
 
+function roomChange(card) {
+  const old=card.downsize;
+  const panel=node('div','roomChange');
+  const count=n=>n+(en?' people':'人');
+  panel.append(node('strong','',en?'Smaller room available':'小さい会議室に変更できます'),
+    node('p','',(en?'Group size · ':'参加人数 ・ ')+count(old.people)+' → '+count(card.people)),
+    node('p','',(en?'Current room · ':'予約中 ・ ')+old.name+' ('+count(old.capacity)+')'),
+    node('p','arrivalBasis',en?'Free up '+old.name+' for '+old.minutes+' minutes. Time and required equipment stay the same.':
+      '時間と必要な設備を維持したまま、'+old.name+' を'+old.minutes+'分間空けられます。'));
+  return panel;
+}
+
 function renderCards() {
   const cards = state.cards ?? [];
   const planId = state.plan_id;
@@ -428,6 +440,8 @@ function renderCards() {
     article.append(head,title);
     if (card.status === 'confirmed') {
       article.append(node('p','arrivalBooked',strings.confirmed+' · '+card.booking.name));
+      if (card.downsize) article.append(node('p','arrivalBasis',card.downsize.name+' → '+card.booking.name+
+        (en?' · Released '+card.downsize.minutes+' min (simulation)':' ・ 元の部屋を'+card.downsize.minutes+'分解放しました（模擬）')));
       return article;
     }
     if (state.replay?.finished && card.status === 'proposed') {
@@ -435,6 +449,11 @@ function renderCards() {
       return article;
     }
     if (card.status !== 'proposed') {
+      if (card.issues.includes('no_smaller_room')) {
+        article.append(node('p','arrivalBasis',en?'No smaller room meets all requirements. Your booking is unchanged.':
+          '条件に合う小さい会議室がないため、現在の予約を維持しています。'));
+        return article;
+      }
       const linkedReview=card.issues.includes('calendar_booking_changed');
       const messages = {needs_input:linkedReview?strings.linkedReview:strings.needsInput,existing:strings.existing};
       article.append(node('p','arrivalBasis',messages[card.status] ?? strings.noSlot));
@@ -445,17 +464,25 @@ function renderCards() {
       }
       return article;
     }
+    if (card.downsize && keptRooms.has(card.id)) {
+      const review=node('button','',en?'Review suggestion':'変更案をもう一度見る');
+      review.dataset.confirmArrival='';
+      review.onclick=()=>{keptRooms.delete(card.id);renderedCards='';renderCards();};
+      article.append(node('p','arrivalBooked',strings.confirmed+' · '+card.downsize.name),review);
+      return article;
+    }
+    if (card.downsize) article.append(roomChange(card));
     const reason = card.next_event
       ? strings.next+' · '+card.next_event.time+' '+card.next_event.title
       : strings.free;
-    article.append(node('p','arrivalBasis',reason));
+    if (!card.downsize) article.append(node('p','arrivalBasis',reason));
     if (!replayMode && card.kind === 'desk') {
       if (card.reason) article.append(node('p','arrivalReactionReason',card.reason));
       article.append(renderDeskReactions(card,card.plan_id ?? planId));
     }
     if (card.evidence) article.append(evidenceFor(card));
     const actions = node('div','arrivalCardActions');
-    const label = node('label','',strings.choice);
+    const label = node('label','',card.downsize?(en?'New room':'変更先'):strings.choice);
     const list = node('select');
     for (const candidate of card.candidates) {
       const reading=candidate.simulation;
@@ -469,13 +496,19 @@ function renderCards() {
     if (card.candidates.some(candidate => candidate.id === selected.get(card.id))) list.value = selected.get(card.id);
     list.addEventListener('change',()=>selected.set(card.id,list.value));
     label.append(list);
-    const button = node('button','primary',strings.confirm);
+    const button = node('button','primary',card.downsize?(en?'Confirm room change':'会議室を変更する'):strings.confirm);
     button.dataset.confirmArrival = '';
     button.addEventListener('click',()=>perform(async()=>{
-      await call('/confirm',{plan_id:card.plan_id ?? planId,proposal_id:card.id,space_id:list.value,confirmed:true});
+      await call('/confirm',{plan_id:card.plan_id ?? planId,proposal_id:card.id,space_id:list.value,confirmed:true,swap_id:card.downsize?.id});
       await refresh();
     }));
     actions.append(label,button);
+    if (card.downsize) {
+      const keep=node('button','',en?'Keep current room':'今の部屋を維持');
+      keep.dataset.confirmArrival='';
+      keep.onclick=()=>{keptRooms.add(card.id);renderedCards='';renderCards();};
+      actions.append(keep);
+    }
     article.append(actions);
     return article;
   }));
@@ -668,7 +701,9 @@ window.addEventListener('pageshow',event=>{
 });
 if (query.get('google') === 'error') notify(strings.connectFailed);
 if (query.has('google')) history.replaceState(null,'',en?'/?lang=en':'/');
-refresh().catch(error=>{notify(errorMessage(error.message));if(!replayMode)renderSchedule(null,strings.scheduleError);});
+refresh().then(()=>{
+  if (!replayMode && state?.google.connected && !document.hidden && !busy) return refresh(true);
+}).catch(error=>{notify(errorMessage(error.message));if(!replayMode)renderSchedule(null,strings.scheduleError);});
 document.addEventListener('visibilitychange',async()=>{
   if (document.hidden || busy) return;
   const previous = scheduleKey;
@@ -680,7 +715,13 @@ document.addEventListener('visibilitychange',async()=>{
     notify(errorMessage(error.message));
   }
 });
+// Keep replay and asynchronous seat feedback responsive without polling an idle workspace every two seconds.
+let lastHomeRead=Date.now();
 setInterval(()=>{
-  if (!document.hidden && !busy && (!replayMode || state?.replay.playing))
-    refresh().catch(error=>notify(errorMessage(error.message)));
-},replayMode?300:2000);
+  if (document.hidden || busy || stateRead || (replayMode && !state?.replay.playing)) return;
+  const now=Date.now();
+  const calendarDue=state?.google.connected && now-lastCalendarCheck>=calendarCheckInterval;
+  if (!replayMode && !calendarDue && state?.arrival_status!=='analyzing' && now-lastHomeRead<10000) return;
+  lastHomeRead=now;
+  refresh().catch(error=>notify(errorMessage(error.message)));
+},replayMode ? 300 : 1000);

@@ -1325,6 +1325,10 @@ test('公開Googleカレンダー：再読込、ワークスペース分離、�
   assert.equal(aiCalls,paidRequests);
   assert.equal((await (await call(office+'/workspace',cookie)).json()).meetings.length,1);
   const quotaAfterDemo=demoReservations;
+  googleEvents=[aiEvent,b,{...fakeEvent('neutral','Break','2026-10-20','09:00','09:30'),transparency:'transparent'}];
+  assert.equal((await aiCheck()).status,202);
+  assert.equal(aiCalls,paidRequests);
+  assert.equal(demoReservations,quotaAfterDemo);
   assert.ok(quotaAfterDemo>0);
   const personal=await call(proactive+'/refresh',cookie,{locale:'ja',model:'gpt-4.1-mini'},base,fakeKey);
   assert.equal(personal.status,202);
@@ -1758,4 +1762,35 @@ test('過去のサンプル：デモ用AIでMCPを実行し、全ラウンドを
   assert.deepEqual(result.trace.map(step=>step.name),['get_data_status']);
   assert.equal(requests.mock.callCount(),2);
   assert.equal(ledger.used(demoQuotaDay()),579);
+});
+
+test('クラウドの小会議室変更は元の設備条件を保持し、保存競合時は予約も集計も変えない',async()=>{
+  const storage=memoryStorage();
+  const meeting={id:crypto.randomUUID(),version:1,title:'Room change test',status:'active',kind:'default',
+    date:'2026-10-21',time:'14:00',end_time:'15:00',timed:true,blocking:true,people:8,format:'hybrid'};
+  const options={storedProactive:true,withoutKey:true,proactiveGoogle:{
+    version:()=>1,status:()=>({configured:true,connected:true}),readDay:async date=>date===meeting.date?[{...meeting}]:[]
+  }};
+  const check=()=>storedCall(storage,'proactive/check-calendar',{date:meeting.date},options);
+  const confirm=(card,store=storage)=>storedCall(store,'proactive/confirm',{plan_id:card.plan_id,proposal_id:card.id,
+    space_id:card.candidates[0].id,confirmed:true,swap_id:card.downsize?.id},options);
+  const first=(await check()).cards[0];
+  const {booking}=await confirm(first);
+  assert.deepEqual(booking.request.features,['video']);
+  meeting.people=3;
+  meeting.format='in_person';
+  const change=(await check()).cards[0];
+  assert.deepEqual(change.candidates.map(c=>c.name),['E']);
+  assert.deepEqual(change.evidence.features,['video']);
+  const before=storage.load();
+  await assert.rejects(confirm(change,{load:storage.load,commit:()=>false}),e=>e.status===409);
+  assert.deepEqual(storage.load(),before);
+  assert.equal((await confirm(change)).booking.name,'E');
+  assert.equal((await confirm(change)).reused,true);
+  const result=await storedCall(storage,'workspace',undefined,options);
+  assert.equal(result.meetings.length,1);
+  assert.equal(result.meetings[0].id,booking.id);
+  assert.deepEqual([result.room_swaps.count,result.room_swaps.minutes],[1,60]);
+  assert.equal((await check()).cards[0].status,'confirmed');
+  assert.equal((await storedCall(memoryStorage(),'workspace',undefined,options)).room_swaps.count,0);
 });

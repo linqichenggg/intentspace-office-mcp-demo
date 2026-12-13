@@ -17,7 +17,7 @@ const arrivalInput = analysisInput.extend({
   event_id:z.string().uuid(), employee_id:z.literal('A'), direction:z.literal('enter'),
 });
 const confirmInput = z.object({
-  plan_id:z.string().uuid(), proposal_id:z.string().uuid(), space_id:z.string().min(1).max(100), confirmed:z.literal(true)
+  plan_id:z.string().uuid(), proposal_id:z.string().uuid(), space_id:z.string().min(1).max(100), confirmed:z.literal(true),swap_id:z.string().uuid().optional()
 }).strict();
 const reactionInput = localeInput.extend({
   plan_id:z.string().uuid(), proposal_id:z.string().uuid(), reaction:z.enum([...arrivalReactions,'ranking']),
@@ -38,6 +38,11 @@ const googleCalendarEdit = z.object({
 }).strict().refine(event=>event.time<event.end_time);
 const fit = (item, date) => item.date === date && !item.deleted && ['reserved','in_progress'].includes(item.status);
 const calendarFingerprint = events => createHash('sha256').update(JSON.stringify(events)).digest('hex');
+
+function roomAvailability(snapshot,date,planId) {
+  return calendarFingerprint(snapshot.reservations.filter(r=>r.date===date && r.request?.kind!=='desk' &&
+    !r.deleted && r.status!=='cancelled' && (!planId || r.plan_id!==planId)).map(r=>[r.id,r.version,r.space_id,r.start,r.end]));
+}
 
 function demoCalendar(workspace, date) {
   const entries = workspace.employeeCalendar().events.filter(event => event.date === date);
@@ -94,7 +99,7 @@ function privateGoogleInterpretation(event) {
 function card(proposal, eventTitle, nextEvent = null) {
   const {id,activity,status,issues,candidates} = proposal;
   return {
-    id, date:activity.date, evidence:{
+    id, date:activity.date, downsize:proposal.downsize, evidence:{
       features:activity.features, total:proposal.total_candidates ?? candidates.length,
       tools:[...new Set((proposal.trace??[]).map(step=>step.name))],
       model:proposal.model_interpreted===true
@@ -105,9 +110,10 @@ function card(proposal, eventTitle, nextEvent = null) {
   };
 }
 
-async function analyzeEvents({events, pending, snapshot, date, locale, dataset, checkCurrent, signal, recommend, calendarAgent, modelConfig, privateGoogle, googleAi}) {
+async function analyzeEvents({events, pending, snapshot, date, locale, dataset, checkCurrent, signal, recommend, calendarAgent, modelConfig, privateGoogle, googleAi, interpretations, force}) {
   const proposals = new Map();
-  const byId = new Map(pending.map(event => [event.id,event]));
+  // Cache only validated intent. Rebuild proposals from current reservations on every miss of the plan cache.
+  const byId = new Map();
   const blocks = events.filter(event => event.blocking);
   async function propose(event, interpretation, modelInterpreted=false) {
     checkCurrent();
@@ -116,7 +122,7 @@ async function analyzeEvents({events, pending, snapshot, date, locale, dataset, 
     const people = modelInterpreted && interpretation.type === 'meeting' ? event.people ?? interpretation.people : event.people;
     const calendarEntry = {...event,people,title:'Google Calendar'};
     const result = await calendarProposal(calendarEntry,interpretation,{
-      snapshot,events:blocks,today:date,recommend
+      snapshot,events:blocks,today:date,recommend,allowDownsize:true
     });
     checkCurrent();
     const {calendar_event,...proposal}=result;
@@ -136,12 +142,25 @@ async function analyzeEvents({events, pending, snapshot, date, locale, dataset, 
   }
   const {key,model} = config;
   if (!key) throw new HttpError(401,'arrival_agent_unconfigured');
+  const cacheKey=event=>calendarFingerprint([model,locale,event]);
+  for (const event of pending) {
+    const hash=cacheKey(event);
+    const intent=!force && interpretations.get(hash);
+    if (!intent) {
+      byId.set(event.id,event);
+      continue;
+    }
+    await propose(event,intent,true);
+    interpretations.delete(hash);
+    interpretations.set(hash,intent);
+  }
+  if (!byId.size) return proposals;
   const calendarData = dataset(date,snapshot.reservations);
   calendarData.calendarContext = {
     get_calendar_events(args) {
       if (args.date !== date) throw new HttpError(400,'calendar_invalid');
       checkCurrent();
-      return {date,events:pending.map(({id,version,status,title,time,end_time,people,location,video,notes,format}) =>
+      return {date,events:[...byId.values()].map(({id,version,status,title,time,end_time,people,location,video,notes,format}) =>
         ({id,version,status,title,time,end_time,people,location,video,notes,format}))};
     },
     get_employee_bookings(args) {
@@ -149,10 +168,13 @@ async function analyzeEvents({events, pending, snapshot, date, locale, dataset, 
       checkCurrent();
       return {date,bookings:snapshot.meetings.filter(item => fit(item,date)).map(({date,time,end_time,name}) => ({date,time,end_time,name}))};
     },
-    recommend_calendar_event(args) {
+    async recommend_calendar_event(args) {
       const event = byId.get(args.event_id);
       if (!event || event.version !== args.event_version) throw new HttpError(409,'calendar_changed');
-      return propose(event,args,true);
+      const result=await propose(event,args,true);
+      const {type,people,features,unclear}=args;
+      interpretations.set(cacheKey(event),{type,people,features,unclear});
+      return result;
     }
   };
   await withMcpClient(calendarData, client => calendarAgent(client,key,{date,model,locale,arrival:true},{checkCurrent,signal}));
@@ -362,7 +384,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     workspace.saveCalendarRun(run);
   }
 
-  async function checkCalendar({locale,date:requested,page}, signal, googleAi, requestModelConfig, force = false) {
+  async function checkCalendar({locale,date:requested,page,model}, signal, googleAi, requestModelConfig, force, useDemo) {
     if (!google.status().connected) {
       if (force) throw new HttpError(401,'google_authorization');
       return false;
@@ -415,23 +437,25 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     const eligible = relevantEvents(events,{time}).filter(event=>event.people!==1);
     const index=Math.min(page,Math.max(0,Math.ceil(eligible.length/12)-1));
     const notices=changes(snapshot,date,events);
-    const availabilityFor=planId=>calendarFingerprint(snapshot.reservations.filter(r=>r.date===date && r.request?.kind!=='desk' &&
-      !r.deleted && r.status!=='cancelled' && (!planId || r.plan_id!==planId)).map(r=>[r.id,r.version,r.space_id,r.start,r.end]));
-    if (!force && previous && previous.date===date && previous.page===index &&
-        previous.availability===availabilityFor(previous.planId) && !['expired','stale'].includes(runStatus(previous,'calendar')) &&
+    const analysisScope=JSON.stringify([locale,useDemo?'demo':googleAi?'personal':stored?'rules':'local',model]);
+    if (!force && previous?.analysisScope===analysisScope && previous.date===date && previous.page===index &&
+        previous.availability===roomAvailability(snapshot,date,previous.planId) && !['expired','stale'].includes(runStatus(previous,'calendar')) &&
         previous.fingerprint === fingerprint && previous.editRevision === editRevision &&
         previous.googleAi === googleAi && previous.eligibleCount===eligible.length) return seatChanged;
 
-    const run = {date,anchor,page:index,availability:availabilityFor(),notices,eligibleCount:eligible.length,time,reset:snapshot.reset_generation,source:'google',connectionVersion,status:'analyzing',
+    const run = {date,anchor,analysisScope,page:index,availability:roomAvailability(snapshot,date),notices,eligibleCount:eligible.length,time,reset:snapshot.reset_generation,source:'google',connectionVersion,status:'analyzing',
       googleAi,includeDescription,fingerprint,editRevision};
     calendarRun = run;
     const checkCurrent = () => assertCurrent(run,snapshot,'calendar');
     const pending = eligible.slice(index*12,index*12+12);
     run.moreEvents = eligible.length - index*12 - pending.length;
+    // current() already scopes this data to the workspace, reset, connection and JST day.
+    const interpretations=new Map(previous?.analysisScope===analysisScope ? previous.interpretations : []);
+    run.interpretations=[...interpretations];
     try {
       const interpreted = await analyzeEvents({events,pending,snapshot,date,locale,dataset,checkCurrent,
         signal:AbortSignal.any([signal,AbortSignal.timeout(110000)]),recommend,calendarAgent,
-        modelConfig:requestModelConfig,privateGoogle:stored,googleAi});
+        modelConfig:requestModelConfig,privateGoogle:stored,googleAi,interpretations,force});
       const proposals = [], cards = [];
       for (const event of pending) {
         const proposal = interpreted.get(event.id);
@@ -441,6 +465,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       }
       checkCurrent();
       complete(run,proposals,cards);
+      run.interpretations=[...interpretations].slice(-48);
     } catch (error) {
       // A racing state change gets another clean attempt on the next calendar check.
       if (signal.aborted || error.message === 'state_changed') {
@@ -462,6 +487,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     const offered = run?.cards?.find(item=>item.id===input.proposal_id && item.kind===cardKind);
     if (runStatus(run,kind) !== 'ready' || run.planId !== input.plan_id || !offered)
       throw new HttpError(409,'arrival_changed');
+    if (input.swap_id!==offered.downsize?.id) throw new HttpError(400,'confirmation_required');
     const existing = snapshot.meetings.find(record => record.plan_id === input.plan_id && record.proposal_id === input.proposal_id && !record.deleted && record.status !== 'cancelled');
     if (!existing) {
       const events = await calendar(run.date,run.source,AbortSignal.any([signal,AbortSignal.timeout(15000)]),run.includeDescription ?? false);
@@ -471,7 +497,17 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     }
     const today=workspace.referenceDate();
     if (!withinHorizon(run.date,today)) throw new HttpError(409,'arrival_changed');
-    return workspace.confirm(input,recommend,today,{arrivalVerified:true,todayOnly:kind!=='calendar'});
+    const result=await workspace.confirm(input,recommend,today,{
+      arrivalVerified:true,todayOnly:kind!=='calendar',
+      verifySwap:()=>{if(current(workspace.snapshot(),'calendar')!==run)throw new HttpError(409,'arrival_changed');}
+    });
+    if (offered.downsize && !result.reused) {
+      // The same booking now belongs to this plan. Keep its confirmed card
+      // without re-running the model on the next unchanged poll.
+      run.availability=roomAvailability(workspace.snapshot(),run.date,run.planId);
+      workspace.saveCalendarRun(run);
+    }
+    return result;
   }
 
   async function react(input, signal) {
@@ -546,7 +582,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     if ([prefix+'/check-calendar',prefix+'/refresh'].includes(url.pathname)) {
       const input = calendarInput.safeParse(await readJson(request,500));
       if (!input.success) throw new HttpError(400,'arrival_invalid');
-      const changed = await checkCalendar(input.data,request.signal,googleAi,configFor(input.data.model),url.pathname===prefix+'/refresh');
+      const changed = await checkCalendar(input.data,request.signal,googleAi,configFor(input.data.model),url.pathname===prefix+'/refresh',useDemo);
       return json(view(input.data.locale),changed ? 202 : 200);
     }
     if (url.pathname === prefix+'/release') {

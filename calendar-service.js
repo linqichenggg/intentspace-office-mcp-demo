@@ -107,7 +107,7 @@ export function createSimulatedCalendar(persisted) {
 }
 
 // Recompute facts for every review; only the model's interpretation is reusable.
-export async function calendarProposal(event,args,{snapshot,events,today,recommend}){
+export async function calendarProposal(event,args,{snapshot,events,today,recommend,allowDownsize=false}){
   const duration=minute(event.end_time)-minute(event.time);
   const activity={type:args.type,title:event.title,date:event.date,time:event.time,duration,
     people:event.people??(args.type==='desk'?1:null),window_start:null,window_end:null,features:args.features,
@@ -119,6 +119,29 @@ export async function calendarProposal(event,args,{snapshot,events,today,recomme
   let proposal;
   if(linked.length){
     const record=linked[0],matches=linked.length===1&&record.calendar_event_version===event.version&&sameMeeting(activity,{...record,status:'reserved'},args.type==='desk'?'desk':'meeting');
+    // Only the Google home flow may replace an existing reservation. Ignore
+    // exactly that reservation for the personal-overlap check, never other events.
+    const original=snapshot.rooms?.find(room=>room.id===record.space_id);
+    if (allowDownsize && linked.length===1 && record.calendar_event_private &&
+        record.status==='reserved' && record.source==='employee' && original?.kind==='meeting' &&
+        record.date===event.date && record.time===event.time && record.end_time===event.end_time &&
+        args.type==='meeting' && activity.people>0 && activity.people<record.people &&
+        !conflict && !outside && !activity.unclear.length) {
+      activity.features=[...new Set([...record.request.features,...activity.features])];
+      const others=snapshot.meetings.filter(item=>item.id!==record.id);
+      const result=await allocateDayPlan(validateDayPlan({activities:[activity],questions:[]},today),
+        others,today,recommend,{notBefore:snapshot.clock});
+      const candidate=result.proposals[0];
+      const smaller=candidate.candidates.filter(room=>room.capacity<original.capacity);
+      if (candidate.status==='proposed' && smaller.length) {
+        return {...candidate,candidates:smaller,total_candidates:smaller.length,
+          downsize:{id:record.id,version:record.version,name:original.name,capacity:original.capacity,
+            people:record.people,minutes:duration},
+          calendar_event:{id:event.id,version:event.version}};
+      }
+      return {id:randomUUID(),activity,status:'needs_input',issues:['no_smaller_room'],
+        candidates:[],trace:candidate.trace,calendar_event:{id:event.id,version:event.version}};
+    }
     proposal={id:randomUUID(),activity,status:matches&&!conflict&&!outside?'existing':'needs_input',existing:record,
       issues:!matches?['calendar_booking_changed']:conflict?['calendar_event_conflict']:outside?['hours']:[],candidates:[],trace:[]};
   }else if(!['desk','meeting'].includes(args.type)){

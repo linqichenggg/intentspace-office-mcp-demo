@@ -1191,6 +1191,21 @@ function renderAdmin(){
   $('startLabel').hidden=adminTab==='spaces';$('endLabel').hidden=adminTab==='spaces';$('searchLabel').hidden=adminTab!=='spaces';
   document.querySelectorAll('.reviewFilter').forEach(el=>{el.hidden=adminTab!=='review';});
   document.querySelectorAll('#adminQuery label').forEach(el=>{el.querySelector('input').disabled=el.hidden||!query||working;});
+  const impact=$('swapImpact');
+  if (impact) {
+    const stats=workspace?.room_swaps;
+    impact.hidden=adminTab!=='live'||!stats;
+    if (!impact.hidden) {
+      const {count,minutes,last}=stats;
+      const summary=locale==='en'
+        ? 'Smaller rooms · '+count+' changes · '+minutes+' min released in original rooms (simulation, all dates)'
+        : '小会議室への変更 '+count+'件 ・ 元の会議室を解放した時間 '+minutes+'分（模擬・全期間累計）';
+      const latest=last ? (locale==='en'?'Last change · ':'直近 ・ ')+last.date+' '+last.time+'–'+last.end_time+
+        '   '+last.from+' → '+last.to+'  /  '+last.minutes+(locale==='en'?' min':'分') : '';
+      const text=summary+(latest?'\n'+latest:'');
+      if (impact.textContent!==text) impact.textContent=text;
+    }
+  }
   const counts=liveData?.counts??{};
   const metrics=adminTab==='live'?[[t('filteredRecords'),counts.total??0],[t('active'),counts.in_progress??0],[t('endedCount'),counts.completed??0],[t('attendanceCount'),counts.attendance??0],[t('deleted'),counts.deleted??0]]
     :adminTab==='ai'?[]:adminTab==='comfort'?adminData?.result.source_rows?[[t('comfortThermal'),adminData.result.source_rows.aircon],[t('comfortSurvey'),adminData.result.source_rows.satisfaction]]:[]:adminData?[[t(adminTab==='spaces'?'spaces':'total'),adminData.result.total_records??adminData.result.total??adminData.result.total_spaces??0],[t('reviewCount'),adminData.result.review_count??'—']]:[];

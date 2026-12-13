@@ -131,7 +131,7 @@ export function nextWeekDemoReservations(anchorDate, rooms) {
 export function createHistoricalDemoState({rooms,now=()=>new Date(),previousSnapshot=null}={}) {
   const previous=previousSnapshot;
   const workspace=createMeetingState({rooms,now,...(previous?{persisted:{schema_version:1,
-    records:previous.reservations.filter(record=>record.source!=='preset'),plans:[],events:previous.events??[],
+    room_swaps:previous.room_swaps,records:previous.reservations.filter(record=>record.source!=='preset'),plans:[],events:previous.events??[],
     clock:previous.clock,employee_calendar:previous.employee_calendar,google_calendar_edits:previous.google_calendar_edits,google_calendar_revision:previous.google_calendar_revision,revision:previous.revision+1,reset_generation:(previous.reset_generation??0)+1,
     demo_history_initialized:previous.demo_history_initialized,purged_ids:previous.purged_ids??[],arrival_temperature_preference:previous.arrival_temperature_preference}}:{})});
   workspace.initializeDemoHistory();
@@ -152,6 +152,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
   const employeeCalendar=createSimulatedCalendar(persisted?.employee_calendar);
   const googleEdits=new Map(structuredClone(persisted?.google_calendar_edits??[]));
   let googleCalendarRevision=persisted?.google_calendar_revision??0;
+  let swaps=structuredClone(persisted?.room_swaps??{count:0,minutes:0,last:null});
   let arrivalRun=structuredClone(persisted?.arrival_run??null);
   let calendarRun=structuredClone(persisted?.calendar_run??null);
   const savedTemperature=persisted?.arrival_temperature_preference;
@@ -220,7 +221,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     const own=records.filter(r=>r.assigned_to==='A'&&!(r.deleted&&r.bulk_cleared)).map(r=>({...r,replacement_id:replacementFor(r),
       ...(r.organizer_reservation_id&&r.status==='reserved'?{attendance_source_changed:linkedMeetingChanged(r)}:{})}));
     const history=records.filter(record=>record.source==='demo_history'),dates=history.map(record=>record.date).sort();
-    return structuredClone({instance_id:instanceId,revision,reset_generation:resetGeneration,clock:demoClock,rooms,meetings:ownMeetings(),
+    return structuredClone({instance_id:instanceId,revision,reset_generation:resetGeneration,clock:demoClock,rooms,room_swaps:swaps,meetings:ownMeetings(),
       arrival_temperature_preference:arrivalTemperature,
       current_meetings:own.filter(isCurrent),meeting_history:own.filter(r=>!isCurrent(r)),calendar_revision:employeeCalendar.snapshot().revision,google_calendar_revision:googleCalendarRevision,
       calendar_day_versions:calendarDayVersions(employeeCalendar.snapshot().events),
@@ -238,6 +239,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     return true;
   }
   function reset(){
+    swaps={count:0,minutes:0,last:null};
     records.length=0;events.length=0;plans.clear();seedChanges.clear();operations.clear();clearPreviews.clear();
     employeeCalendar.reset();
     googleEdits.clear();googleCalendarRevision++;arrivalRun=null;calendarRun=null;
@@ -287,7 +289,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     arrivalTemperature=temperature;
     revision++;
   }
-  async function confirm({plan_id,proposal_id,space_id,confirmed},recommend,today,{arrivalVerified=false,todayOnly=false}={}){
+  async function confirm({plan_id,proposal_id,space_id,confirmed,swap_id},recommend,today,{arrivalVerified=false,todayOnly=false,verifySwap}={}){
     if(confirmed!==true)throw new HttpError(400,'confirmation_required');
     const plan=getPlan(plan_id),proposal=plan.proposals.find(p=>p.id===proposal_id);
     if(plan.arrival_origin&&!arrivalVerified)throw new HttpError(409,'arrival_recheck');
@@ -312,6 +314,34 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
       if(prior.deleted||prior.status==='cancelled')throw new HttpError(409,'cancelled_replan');
       if(prior.space_id!==space_id)throw new HttpError(409,'changed_selection');
       return {booking:structuredClone(prior),reused:true};
+    }
+    if(proposal.downsize){
+      const old=ownMeetings().find(r=>r.id===proposal.downsize.id);
+      const from=rooms.find(room=>room.id===old?.space_id);
+      const request=proposal.request;
+      if(!arrivalVerified || !plan.arrival_origin || !verifySwap || !old || old.id!==swap_id ||
+         old.version!==proposal.downsize.version || old.status!=='reserved' ||
+         !old.calendar_event_private || old.calendar_event_id!==proposal.calendar_event.id ||
+         old.date!==request.date || old.time!==request.time || old.request.duration!==request.duration ||
+         !from || request.people>=old.people || !old.request.features.every(f=>request.features.includes(f)))
+        throw new HttpError(409,'record_changed');
+      assertFuture(request);
+      if(occupied(ownMeetings()).some(r=>r.id!==old.id && overlap(old,r)))throw new HttpError(409,'personal_conflict');
+      const before=revision;
+      const result=await recommend(request,calendar(),today);
+      verifySwap();
+      if(revision!==before)throw new HttpError(409,'state_changed');
+      assertFuture(request);
+      const to=result.candidates.find(r=>r.id===space_id && r.kind==='meeting' && r.capacity<from.capacity);
+      if(!to)throw new HttpError(409,'room_conflict');
+      // One synchronous mutation after all I/O. Retain the booking ID and calendar link.
+      const last={date:old.date,time:old.time,end_time:old.end_time,from:from.name,to:to.name,
+        from_capacity:from.capacity,to_capacity:to.capacity,people:request.people,minutes:request.duration};
+      Object.assign(old,{space_id,name:to.name,request,people:request.people,plan_id,proposal_id,
+        calendar_event_version:proposal.calendar_event.version});
+      swaps={count:swaps.count+1,minutes:swaps.minutes+last.minutes,last};
+      event('room_swapped',old);
+      return {booking:structuredClone(old),reused:false};
     }
     const rebooking=plan.rebook_of&&records.find(r=>r.id===plan.rebook_of);
     if(plan.rebook_of){
@@ -701,7 +731,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
   function exportState(){
     // Persist only state needed for later actions; MCP traces remain in the response, not storage.
     const storedPlans=[...plans].filter(([,p])=>now().getTime()-p.created<30*60000).map(([id,p])=>[id,{...p,proposals:p.proposals.map(({trace,excluded,...proposal})=>proposal)}]);
-    const state=structuredClone({schema_version:1,instance_id:instanceId,revision,reset_generation:resetGeneration,
+    const state=structuredClone({room_swaps:swaps,schema_version:1,instance_id:instanceId,revision,reset_generation:resetGeneration,
       include_presets:includePresets,purged_ids:[...purgedIds],demo_history_initialized:historyInitialized,demo_batch2_imported:batch2Imported,insights,employee_calendar:employeeCalendar.exportState(),google_calendar_edits:[...googleEdits],google_calendar_revision:googleCalendarRevision,arrival_run:arrivalRun,calendar_run:calendarRun,clock:demoClock,records,events,plans:storedPlans,seed_changes:[...seedChanges],operations:[...operations],
       clear_previews:[...clearPreviews].filter(([,p])=>p.expires>now().getTime()),arrival_temperature_preference:arrivalTemperature});
     while(JSON.stringify(state).length>1500000&&state.plans.length>1)state.plans.shift();

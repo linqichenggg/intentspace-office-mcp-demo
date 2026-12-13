@@ -454,3 +454,9 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
 .arrivalRanking input[type=checkbox]{width:16px;height:16px;flex:none}
 .arrivalRanking select{min-width:0;max-width:100%;width:auto}
 .arrivalRanking p{margin-top:6px}
+.roomChange,.swapImpact{padding:10px 14px;background:#203d35;border-inline-start:3px solid var(--leaf);border-radius:4px;line-height:1.65;overflow-wrap:anywhere}
+.roomChange strong{color:var(--leaf)}
+.roomChange p{font-size:14px}
+.swapImpact{font-size:12px;white-space:pre-line}
+.swapImpact::first-line{font-weight:700;color:var(--leaf)}
+@media(max-width:600px){.swapImpact{font-size:11px;padding:6px 9px}}

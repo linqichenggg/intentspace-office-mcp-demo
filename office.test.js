@@ -3615,3 +3615,130 @@ test('将来の会議室を確認中も今日の個人席と重なる新しい�
   assert.equal(result.arrival_status,'stale');
   assert.deepEqual(result.cards.map(card=>card.date),['2026-11-25']);
 });
+
+async function smallerRoomScenario() {
+  const h=calendarScenario();
+  const meeting=people=>h.event('13:00','14:00',h.date,'downsizing',people);
+  h.set(meeting(8));
+  const initial=await h.check();
+  const confirm=choice=>h.request(h.base+'/confirm',choice);
+  const {booking}= (await confirm(h.selection(initial))).body;
+  assert.equal(booking.people,8);
+  h.set(meeting(3));
+  const next=await h.check(),card=next.cards[0];
+  assert.equal(card.downsize.id,booking.id);
+  const choice={...h.selection(next),swap_id:booking.id};
+  const occupy=space_id=>h.request('/api/office/admin/create',{operation_id:randomUUID(),confirmed:true,
+    data:{title:'Other reservation',date:h.date,time:'13:00',duration:60,people:3,space_id,booked_by:'Admin',assigned_to:'other',features:[]}});
+  return {...h,meeting,choice,confirm,booking,card,occupy};
+}
+
+test('人数減少で小会議室へ変更。確定前は元の予約を保持し、再送でも解放時間は一度だけ加算',async()=>{
+  const {workspace,card,choice,confirm,booking,check,occupy}=await smallerRoomScenario();
+  assert.deepEqual([card.downsize.people,card.people,card.downsize.minutes],[8,3,60]);
+  assert.ok(card.candidates.every(c=>c.capacity>=3&&c.capacity<8));
+  assert.equal(card.candidates[0].capacity,4);
+  assert.equal((await confirm({...choice,swap_id:undefined})).status,400);
+  assert.equal((await confirm({...choice,confirmed:false})).status,400);
+  assert.equal((await confirm({...choice,space_id:booking.space_id})).status,400);
+  assert.deepEqual(workspace.snapshot().meetings,[booking]);
+  assert.equal(workspace.snapshot().room_swaps.minutes,0);
+  const result=await confirm(choice);
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal(result.body.booking.id,booking.id);
+  assert.equal(result.body.booking.people,3);
+  assert.equal(result.body.booking.space_id,choice.space_id);
+  assert.equal((await confirm(choice)).body.reused,true);
+  assert.equal((await check()).cards[0].status,'confirmed');
+  const {meetings,room_swaps}=workspace.snapshot();
+  assert.equal(meetings.length,1);
+  assert.deepEqual([room_swaps.count,room_swaps.minutes,room_swaps.last.from,room_swaps.last.to],[1,60,booking.name,'D']);
+  assert.equal((await occupy(booking.space_id)).status,200);
+  const restored=createMeetingState({rooms:officeRooms,persisted:workspace.exportState()});
+  assert.deepEqual(restored.snapshot().room_swaps,room_swaps);
+  assert.equal(restored.resetDemo().room_swaps.minutes,0);
+});
+
+test('変更前に小会議室が埋まっても元の会議室は残り、全候補が埋まれば変更を勧めない',async()=>{
+  const {workspace,booking,choice,card,occupy,confirm,check}=await smallerRoomScenario();
+  for (const c of card.candidates) assert.equal((await occupy(c.id)).status,200);
+  assert.equal((await confirm(choice)).body.error,'room_conflict');
+  assert.deepEqual((await check()).cards[0].issues,['no_smaller_room']);
+  assert.deepEqual(workspace.snapshot().meetings,[booking]);
+  assert.equal(workspace.snapshot().room_swaps.count,0);
+});
+
+test('確認前に人数が戻った場合、日程が変わった場合、取消の場合は古い変更を拒否',async()=>{
+  const {workspace,booking,choice,confirm,set,meeting,event}=await smallerRoomScenario();
+  for (const items of [[meeting(8)],[event('14:00','15:00',booking.date,'downsizing',3)],[]]) {
+    set(...items);
+    assert.equal((await confirm(choice)).body.error,'arrival_changed');
+    assert.deepEqual(workspace.snapshot().meetings,[booking]);
+  }
+});
+
+test('変更の同時実行で二重加算しない',async()=>{
+  const {workspace,choice,confirm}=await smallerRoomScenario();
+  const results=await Promise.all([confirm(choice),confirm(choice)]);
+  assert.ok(results.some(r=>r.status===200));
+  assert.equal(workspace.snapshot().room_swaps.minutes,60);
+  assert.equal(workspace.snapshot().meetings.length,1);
+});
+
+test('Calendar checks only send changed events to GPT and recheck rooms after expiry',async()=>{
+  let ms=Date.parse('2026-11-24T00:00:00Z'), calls=0, people=3;
+  const batches=[];
+  const google={
+    status:()=>({configured:true,connected:true,reauthorize:false}),version:()=>1,
+    readDay:async date=>normalizeGoogleCalendarEvents(date,['10','13'].map(hour=>({
+      id:'meeting-'+hour,summary:'Meeting '+hour,description:hour==='10'?'4':String(people),
+      start:{dateTime:date+'T'+hour+':00:00+09:00'},end:{dateTime:date+'T'+hour+':45:00+09:00'}
+    })),{includeDescription:true})
+  };
+  const {date,base,request,finished}=arrivalHarness({google,now:()=>new Date(ms),
+    modelConfig:async()=>({key:'mock_openai_for_arrival_test_123',model:'gpt-5.4'}),
+    calendarAgent:(client,key,input,options)=>runCalendarAgent(client,key,input,{...options,fetchImpl:async(_url,outbound)=>{
+      calls++;
+      const data=JSON.parse(outbound.body);
+      const call=(name,args,call_id=name)=>Response.json({output:[{type:'function_call',call_id,name,arguments:JSON.stringify(args)}]});
+      if(data.tool_choice.name)return call(data.tool_choice.name,{date:input.date});
+      const outputs=data.input.filter(item=>item.type==='function_call_output');
+      const events=JSON.parse(outputs.find(o=>o.call_id==='get_calendar_events').output).result.events;
+      const done=outputs.length-2;
+      if(!done)batches.push(events.map(e=>e.title));
+      const event=events[done];
+      if(event)return call('recommend_calendar_event',{event_id:event.id,event_version:event.version,
+        type:'meeting',people:Number(event.notes),features:[],unclear:[]},'choice'+done);
+      return Response.json({output:[{type:'message',content:[{type:'output_text',text:'Checked.'}]}]});
+    }})
+  });
+  async function check(path='/check-calendar'){
+    const response=await request(base+path,{locale:'en'});
+    assert.ok([200,202].includes(response.status),JSON.stringify(response));
+    const result=await finished();
+    assert.equal(result.status,'ready',JSON.stringify(result));
+    return result.cards.filter(c=>c.kind==='meeting');
+  }
+  const first=await check();
+  assert.deepEqual(first.map(c=>c.people),[4,3]);
+  assert.equal(calls,5);
+  await check();
+  assert.equal(calls,5);
+  people=5;
+  const changed=await check();
+  assert.deepEqual(changed.map(c=>c.people),[4,5]);
+  assert.deepEqual(batches,[['Meeting 10','Meeting 13'],['Meeting 13']]);
+  assert.equal(calls,9);
+  ms+=31*60000;
+  const renewed=await check();
+  assert.notEqual(renewed[0].plan_id,changed[0].plan_id);
+  assert.equal(calls,9);
+  const blocked=renewed[0].candidates[0].id;
+  const booking=await request('/api/office/admin/create',{operation_id:randomUUID(),confirmed:true,data:{
+    title:'Other reservation',date,time:'10:00',duration:60,people:3,space_id:blocked,booked_by:'Admin',assigned_to:'other',features:[]}});
+  assert.ok(booking.status<300,JSON.stringify(booking));
+  assert.ok(!(await check())[0].candidates.some(c=>c.id===blocked));
+  assert.equal(calls,9);
+  await check('/refresh');
+  assert.equal(calls,14);
+});
