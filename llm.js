@@ -8,8 +8,9 @@ const ENDPOINT = 'https://api.openai.com/v1/responses';
 const MAX_ROUNDS = 6;
 const MAX_TOOL_CALLS = 12;
 const demoCredentials = new WeakMap();
-const DEMO_DAILY_LIMIT = 200_000;
-const DEMO_FREE_GROUP_LIMIT = 250_000;
+const DEMO_DAILY_LIMIT = 800_000;
+// Display only. OpenAI usage from other projects is outside this ledger.
+const DEMO_FREE_GROUP_LIMIT = 1_000_000;
 const DEMO_INPUT_OVERHEAD = 4096;
 
 // Local Node entry point only. Never add this configuration to Worker bindings.

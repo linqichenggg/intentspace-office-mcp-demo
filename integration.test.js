@@ -1528,7 +1528,10 @@ test('公開デモAI：ホストとワークスペースをまたいで一つの
   const first=await call(a,'workspace'),second=await call(b,'workspace');
   const cookieA=first.headers.get('Set-Cookie').split(';')[0],cookieB=second.headers.get('Set-Cookie').split(';')[0];
   assert.notEqual(cookieA,cookieB);
-  assert.equal((await config(b)).demo_ai.remaining_tokens,200000);
+  const initialQuota=(await config(b)).demo_ai;
+  assert.equal(initialQuota.free_group_tokens,1_000_000);
+  assert.equal(initialQuota.limit_tokens,800_000);
+  assert.equal(initialQuota.remaining_tokens,800_000);
   const body={...cloudPlan,mode:'gpt',model:'gpt-4.1-mini'};
   assert.equal((await call(a,'day-plan',{body})).status,401);
   assert.equal((await call(a,'day-plan',{body,cookie:cookieA,headers:{Origin:'https://elsewhere.test'}})).status,403);
@@ -1538,8 +1541,10 @@ test('公開デモAI：ホストとワークスペースをまたいで一つの
   assert.equal((await invalidCalendar.json()).error,'calendar_invalid');
   const parsed=await call(a,'day-plan',{body,cookie:cookieA});
   assert.equal(parsed.status,200);assert.equal((await parsed.json()).proposals[0].status,'proposed');
-  assert.equal((await config(b)).demo_ai.remaining_tokens,199877);
-  assert.equal(ledger.reserve(day,199877),true);
+  assert.equal((await config(b)).demo_ai.remaining_tokens,799_877);
+  assert.equal(ledger.reserve(day,799_878),false);
+  assert.equal(ledger.reserve(day,799_877),true);
+  assert.equal((await config(a)).demo_ai.remaining_tokens,0);
   const exhausted=await call(b,'day-plan',{body,cookie:cookieB});
   assert.equal(exhausted.status,429);assert.equal((await exhausted.json()).error,'demo_ai_quota_exhausted');
   assert.equal(providerCalls,1);

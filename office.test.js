@@ -2458,7 +2458,7 @@ test('デモAI画面：Key不要で選べて社員・管理者で共有し、残
     }})});
   await ui.tab('openSettings');
   assert.equal(ui.get('useDemoAi').disabled,false);
-  assert.match(ui.get('demoAiQuota').textContent,/250,000 tokens\/day/);
+  assert.match(ui.get('demoAiQuota').textContent,/1,000,000 tokens\/day/);
   await ui.tab('useDemoAi');assert.equal(requests,0);
   assert.equal(ui.get('keyBadge').textContent,'Using Demo AI');assert.equal(ui.get('key').value,'');
   await ui.tab('adminLink');assert.equal(ui.get('keyBadge').textContent,'Using Demo AI');
