@@ -1415,10 +1415,25 @@ insightsUI=createInsightsUI({document,api,perform,getText:()=>t,getLocale:()=>lo
   onInvestigate:period=>{equipmentUI?.leave();$('improvementScope').value='allocation';$('improvementStart').value=period.start_date;$('improvementEnd').value=period.end_date;
     return selectAdminView('improvements');}});
 if(!$('improvementScope').value)$('improvementScope').value='allocation';
+// A fast tap on a slow network must never submit without the current round.
+const visitorPanel=visitor?document.querySelector('.workbench'):null;
+if(visitorPanel){
+  visitorPanel.inert=true;
+  visitorPanel.setAttribute('aria-busy','true');
+  notice={key:'busy',error:false};
+}
 setupLanguage();
-try{await loadLocalSettings(true);}catch(error){showError(error);}
 try{
-  await sync();
+  try{await loadLocalSettings(true);}catch(error){showError(error);}
+  try{await sync();}
+  finally{
+    if(visitorPanel){
+      visitorPanel.inert=false;
+      visitorPanel.removeAttribute('aria-busy');
+      $('visitorReset').disabled=!workspace;
+      if(workspace&&!notice.error)tell(admin?'adminReady':'ready');
+    }
+  }
   const calendarQuery=new URLSearchParams(location.search);
   if(!admin&&(visitor||workspace?.google_calendar_connected)&&calendarQuery.has('calendar')){
     await perform(()=>calendarUI.open({date:calendarQuery.get('calendar'),event:calendarQuery.get('event')}));
