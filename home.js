@@ -163,15 +163,6 @@ if(visitor){
   $('tourTitle').textContent=en?'Visitor demo':'体験モード';
   $('tourHint').textContent=en?'Book the 13:00 meeting, then change 8 people to 3. The demo starts fresh each day (Japan time).':'入室・予約後、13時の会議を8人から3人に変更できます。体験データは毎日0時（日本時間）に更新されます。';
   document.body.classList.add('visitor');
-  $('tourReset').hidden=false;
-  $('tourReset').textContent=en?'Reset demo':'デモをリセット';
-  $('tourReset').onclick=()=>perform(async()=>{
-    const snapshot=await workspaceApi('workspace');
-    if(!window.confirm(visitorResetText(en)))return;
-    await workspaceApi('workspace/demo/reset',{instance_id:snapshot.instance_id,revision:snapshot.revision,confirmed:true});
-    apiSession.clear();
-    location.replace('/?lang='+locale+suffix);
-  });
   $('tourCalendar').textContent=en?'Edit sample calendar':'サンプル日程を編集';
   $('tourCalendar').hidden=false;
   $('manualLink').textContent=en?'Employee / AI planning':'社員・AI に相談';
@@ -179,6 +170,36 @@ if(visitor){
   strings.calendarReady=en?'Based on the sample calendar.':'サンプル日程に基づく提案です。';
   strings.calendarWaiting=en?'No meetings to suggest for this date.':'この日に提案できる会議はありません。';
 }
+// Both modes reset only the workspace belonging to this page.
+const homeReset=$('tourReset');
+if(!visitor) $('playArrivalReplay').after(homeReset);
+homeReset.textContent=t('resetClock');
+homeReset.hidden=false;
+homeReset.onclick=()=>perform(async()=>{
+  const snapshot=await workspaceApi('workspace');
+  const prompt=visitor?visitorResetText(en):en
+    ?'Reset this regular workspace to 09:00 today? This clears simulated bookings (including active ones), sample events, suggestions, entry logs and admin decisions. The 40 initial records will be restored. Your Google Calendar and connection, visitor demo and AI quota are unaffected.'
+    :'通常モードを今日の09:00に戻しますか？ 利用中を含む模擬予約・サンプル予定・提案・入室ログ・管理者の判断を消去し、初期の40件を復元します。Google カレンダーの予定と接続、体験モード、AI 利用枠は変わりません。';
+  if(!window.confirm(prompt))return;
+  await workspaceApi('workspace/demo/reset',{instance_id:snapshot.instance_id,revision:snapshot.revision,confirmed:true});
+  if(visitor){
+    apiSession.clear();
+    location.replace('/?lang='+locale+suffix);
+    return;
+  }
+  // Keep the current API session, but require fresh consent before sending calendar details.
+  clearInterval(replayTimer);
+  selected.clear();
+  keptRooms.clear();
+  keptNotices.clear();
+  roomDate=undefined;
+  roomPage=0;
+  lastCalendarCheck=0;
+  scheduleKey='';
+  $('useGoogleAi').checked=false;
+  state=await call('?locale='+locale);
+});
+
 async function workspaceApi(path,body){
   const response=await requestOffice('/api/office/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
   const result=await response.json();
@@ -549,8 +570,8 @@ function renderCards() {
 
 function render() {
   if (!state) return;
+  homeReset.disabled=busy;
   if(visitor){
-    $('tourReset').disabled=busy;
     $('tourCalendar').href=manualUrl(state.clock.date);
     if(state.swaps?.count)$('tourHint').textContent=en
       ?'Room changes: '+state.swaps.count+' · '+state.swaps.minutes+' min released. Open Admin to review suggestions.'

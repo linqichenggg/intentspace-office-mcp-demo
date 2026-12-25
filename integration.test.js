@@ -1873,3 +1873,35 @@ test('Reservation answers count cancellations across all pages and explain terse
     assert.match(result.answer,en?/5 cancelled.*10 excluding cancellations/:/取消済み5件.*取消を除くと10件/);
   }
 });
+
+test('通常ホームのデモリセット：入室ログと予約を消去し、接続中のカレンダーは保持する',async()=>{
+  const storage=memoryStorage();
+  let connected=true;
+  const google={
+    status:()=>({connected,configured:true}),version:()=>1,
+    disconnect:()=>{connected=false;},
+    readDay:async date=>[{date,time:'10:30',end_time:'11:00',title:'Review',timed:true,blocking:true,kind:'default',status:'active'}]
+  };
+  const call=(path,body)=>storedCall(storage,path,body,{...publishedHistory,withoutKey:true,storedProactive:true,proactiveGoogle:google});
+  const arrive=()=>call('proactive/arrival',{event_id:crypto.randomUUID(),employee_id:'A',direction:'enter',locale:'ja'});
+  const [seat]=(await arrive()).cards;
+  await call('proactive/confirm',{plan_id:seat.plan_id,proposal_id:seat.id,space_id:seat.candidates[0].id,confirmed:true});
+  const playback=await call('arrival-replay/play',{locale:'ja'});
+  assert.ok(playback.replay.playing);
+  const {instance_id,revision,meetings}=await call('workspace');
+  assert.equal(meetings.length,1);
+  await call('workspace/demo/reset',{instance_id,revision,confirmed:true});
+  const home=await call('proactive');
+  assert.equal(home.google.connected,true);
+  assert.equal(home.clock.time,'09:00');
+  assert.deepEqual(home.cards,[]);
+  assert.equal(home.replay.playing,false);
+  assert.deepEqual(home.replay.entries,[]);
+  await assert.rejects(call('arrival-replay/tick',{play_id:playback.replay.play_id}),{status:409});
+  const workspace=await call('workspace');
+  assert.equal(workspace.meetings.length,0);
+  assert.equal(workspace.reservations.length,40);
+  const next=await arrive();
+  assert.equal(next.arrival.source,'google');
+  assert.equal(next.cards[0].end_time,'10:30');
+});
