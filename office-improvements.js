@@ -1,5 +1,20 @@
 // Reservation-fit analysis only. Planned headcounts are not measured occupancy.
-export function analyzeRoomFit({rooms, reservations}, period, {roomMetrics} = {}) {
+// Count each original time span once even if several alternatives are available.
+function potentialRelease(evidence){
+  const options=new Map();
+  let minutes=0,date,end=0;
+  for(const row of evidence.filter(e=>e.alternatives.length).sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start)){
+    if(date!==row.date){date=row.date;end=0;}
+    minutes+=Math.max(0,row.end-Math.max(row.start,end));
+    end=Math.max(end,row.end);
+    for(const room of row.alternatives){
+      const option=options.get(room.id)??{name:room.name,capacity:room.capacity,count:0};
+      option.count++;options.set(room.id,option);
+    }
+  }
+  return {potential_minutes:minutes,alternative_rooms:[...options.values()].sort((a,b)=>b.count-a.count||a.capacity-b.capacity)};
+}
+export function analyzeRoomFit({rooms, reservations, calendarRecords=reservations}, period, {roomMetrics} = {}) {
   const rule = {min_room_reservations:3, min_oversized:3, min_oversized_percent:50, max_people:4, min_capacity:8, max_capacity_ratio:0.5};
   const inventory = new Map(rooms.map(room => [room.id, room]));
   const excluded = {deleted:0, cancelled:0, attendance:0, preset:0, desk:0, invalid:0, duplicate:0};
@@ -19,7 +34,7 @@ export function analyzeRoomFit({rooms, reservations}, period, {roomMetrics} = {}
     seen.add(record.id); eligible.push(record);
   }
   // Presets still block alternative rooms, although their placeholder headcounts are excluded above.
-  const calendar = reservations.filter(record => !record.deleted && record.status !== 'cancelled' && record.source !== 'attendance');
+  const calendar = calendarRecords.filter(record => !record.deleted && record.status !== 'cancelled' && record.source !== 'attendance');
   const items = [];
   for (const room of rooms.filter(room => room.kind === 'meeting' && room.capacity >= rule.min_capacity)) {
     const records = eligible.filter(record => record.space_id === room.id);
@@ -42,7 +57,7 @@ export function analyzeRoomFit({rooms, reservations}, period, {roomMetrics} = {}
     items.push({finding_id:'room-fit:'+room.id, room_id:room.id, name:room.name, capacity:room.capacity,
       finding_type:'small_party_in_large_room',capacity_relation:'planned_people_below_capacity',
       planned_people_range:{min:Math.min(...oversized.map(record=>record.people)),max:Math.max(...oversized.map(record=>record.people))},
-      ...metrics,
+      ...metrics,...potentialRelease(evidence),
       alternative_count:alternativeCount, action:alternativeCount ? 'review_allocation' : 'investigate_constraints',
       evidence_total:evidence.length, evidence:evidence.slice(0,10)});
   }

@@ -174,3 +174,23 @@ test('気づき地図：部屋ごとのバッジ、IDとフォーカスの重複
   }
   assert.equal(assistantMessage(null, translator('ja')), '');
 });
+
+test('個室指定の改善分析でも小会議室の重複を全予約から確認し、代替のある時間だけを集計する',async()=>{
+  const g=week2.find(r=>r.name==='G'),period={start_date:'2026-10-26',end_date:'2026-10-29'};
+  const handle=createOfficeService({now,initialReservations:week2,improvementAgent:async(client,key,input)=>{
+    assert.equal(input.room_id,g.space_id);
+    const response=await client.callTool({name:'analyze_room_fit',arguments:period});
+    return {analysis:response.structuredContent.result};
+  }});
+  const state=await (await handle(new Request('http://demo.test/api/office/workspace'))).json();
+  const response=await handle(new Request('http://demo.test/api/office/improvements',{method:'POST',
+    headers:{Authorization:'Bearer test_key_not_real_1234567890','Content-Type':'application/json'},
+    body:JSON.stringify({...period,room_id:g.space_id,model:'gpt-4.1-mini',locale:'ja',instance_id:state.instance_id,revision:state.revision})}));
+  const {analysis}=await response.json();
+  assert.equal(analysis.eligible_count,8);
+  assert.equal(analysis.items.length,1);
+  const [finding]=analysis.items;
+  assert.equal(finding.name,'G');
+  assert.equal(finding.potential_minutes,240);
+  assert.deepEqual(finding.alternative_rooms.map(r=>[r.name,r.count]),[['D',8],['E',6]]);
+});

@@ -170,7 +170,7 @@ export function createInsightsUI({ document, api, perform, getText, getLocale, i
     if (investigate?.dataset.insightInvestigate) {
       const finding = view?.findings.find(f => f.finding_id === investigate.dataset.insightInvestigate);
       const period = finding?.history.at(-1)?.period ?? view?.last_run?.period;
-      if (period) onInvestigate?.(period);
+      if (period) onInvestigate?.(period, finding?.room_id);
     }
   });
   return { load, render, isActive, clear() { view = null; }, current: () => view };

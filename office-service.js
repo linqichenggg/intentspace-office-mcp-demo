@@ -54,7 +54,7 @@ function officeDataset(today,bookings,includeSeeded) {
   const seeded=includeSeeded?seededReservations(today,officeRooms):[];
   const all=[...new Map([...seeded,...bookings].map(record=>[record.id,record])).values()].filter(r=>!r.deleted&&r.source!=='attendance');
   const csvValue=value=>'"'+String(value??'').replaceAll('"','""')+'"';
-  const csv=['reservations_id,space_id,space_name,base_condition_start_date,base_condition_start_time_jst,base_condition_end_time_jst,total_people_count,reservation_status,is_used,is_reserved',...all.map(b=>`${b.id},${b.space_id},${officeRooms.find(r=>r.id===b.space_id).name},${b.date},${b.date} ${clock(b.start)}:00,${b.date} ${clock(b.status==='completed'&&b.actual_end?Number(b.actual_end.slice(0,2))*60+Number(b.actual_end.slice(3)):b.end)}:00,${b.people??1},${b.status??'reserved'},${b.status==='completed'?'true':b.status==='cancelled'?'false':''},${b.status==='cancelled'?'false':'true'}`)].join('\n');
+  const csv=['reservations_id,space_id,space_name,base_condition_start_date,base_condition_start_time_jst,base_condition_end_time_jst,total_people_count,reservation_status,is_used,is_reserved',...all.map(b=>`${b.id},${b.space_id},${officeRooms.find(r=>r.id===b.space_id).name},${b.date},${b.date} ${clock(b.start)}:00,${b.date} ${clock(b.status==='completed'&&b.actual_end?Number(b.actual_end.slice(0,2))*60+Number(b.actual_end.slice(3)):b.end)}:00,${b.people??1},${b.status??'reserved'},${b.status==='completed'?'true':b.status==='cancelled'||b.missed?'false':''},${b.status==='cancelled'?'false':'true'}`)].join('\n');
   const dataset=createDataset({
     'spaces.csv':['space_id,organization_id,space_name,attribute_list,type,capacity',...officeRooms.map(r=>`${r.id},office-simulation,${r.name},${r.kind==='meeting'?'MeetingRoom':'Workspace'},${r.kind==='desk'?'Workspot':'Area'},${r.capacity}`)].join('\n'),
     'reservations.csv':csv,
@@ -111,6 +111,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
   const workspace=providedWorkspace??createMeetingState({rooms:officeRooms,now,initialReservations,includeLegacyPresets});
   const todayOnly=Boolean(proactiveGoogle);
   const adminFeatures={
+    ...(equipmentData?.source==='synthetic'?{sample_reports:true}:{}),
     replay:Boolean(replayData?.summary().busiest),
     comfort:['enterprise_sample','synthetic'].includes(comfortSummary?.source)
   };
@@ -143,7 +144,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
       if (!storedProactive&&!['127.0.0.1','localhost','[::1]'].includes(new URL(request.url).hostname)) throw new HttpError(403,'local_key_origin');
       return proactive(request);
     }
-    // Public visitor replay is derived exclusively from simulated history.
+    // Public replay is derived exclusively from simulated history.
     if(path==='/api/office/replay'){
       if(request.method!=='GET')throw new HttpError(405,'method');
       return json(replayData?replayData.summary():{source:'unavailable',local_only:true});
@@ -227,14 +228,14 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
       const key=readApiKey(request),parsed=calendarReviewSchema.safeParse(await readJson(request,5000));
       if(!parsed.success)throw new HttpError(400,'calendar_invalid');
       return json(await reviewCalendarExport({workspace,input:parsed.data,today,key,request,
-        dataset:officeDataset(today,workspace.snapshot().reservations,false),withClient:withMcpClient,agent:calendarAgent,recommend:recommendWorkspace,todayOnly}));
+        dataset:officeDataset(today,workspace.snapshot({usage:true}).reservations,false),withClient:withMcpClient,agent:calendarAgent,recommend:recommendWorkspace,todayOnly}));
     }
     if(path==='/api/office/calendar/analyze'){
       if(request.method!=='POST')throw new HttpError(405,'method');
       const key=readApiKey(request),parsed=calendarAnalysisSchema.safeParse(await readJson(request,2000));
       if(!parsed.success)throw new HttpError(400,'calendar_invalid');
       const input=parsed.data;
-      const snapshot=workspace.snapshot(),calendar=workspace.employeeCalendar();
+      const snapshot=workspace.snapshot({usage:true}),calendar=workspace.employeeCalendar();
       if(input.revision!==snapshot.revision||input.instance_id!==snapshot.instance_id)throw new HttpError(409,'state_changed');
       if(todayOnly)assertToday(input.date,workspace.referenceDate());
       if(input.date<today||input.date>addDays(today,30))throw new HttpError(400,'date_range');
@@ -325,7 +326,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
     if(path==='/api/office/data/call'||path==='/api/office/data/chat'){
       if(request.method!=='POST')throw new HttpError(405,'method');
       const input=await readJson(request,24000);
-      const snapshot=workspace.snapshot();
+      const snapshot=workspace.snapshot({usage:true});
       const dataset=officeDataset(today,snapshot.reservations,false);
       return withMcpClient(dataset,async client=>{
         if(path.endsWith('/chat')){
@@ -349,7 +350,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
         if(input.version!==equipmentData.version)throw new HttpError(409,'equipment_changed');
         if(rows.length>200)throw new HttpError(422,'equipment_narrow_period');
         if(combined!==!!input.allocation_period)throw new HttpError(400,'invalid_window');
-        const snapshot=workspace.snapshot(),dataset=combined?officeDataset(today,snapshot.reservations,false):{};
+        const snapshot=workspace.snapshot({usage:true}),dataset=combined?officeDataset(today,snapshot.reservations,false):{};
         const checkCurrent=()=>{
           if(!combined)return;
           const current=workspace.snapshot();
@@ -363,12 +364,19 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
           checkCurrent();return json({...result,scope:input.scope,revision:snapshot.revision,instance_id:snapshot.instance_id});
         });}catch(error){if(error.name==='TimeoutError')throw new HttpError(504,'agent_timeout');throw error;}
       }
-      const input=checked(z.object({start_date:dateSchema,end_date:dateSchema,revision:z.number().int().nonnegative(),
+      const input=checked(z.object({room_id:z.string().max(100).optional(),start_date:dateSchema,end_date:dateSchema,revision:z.number().int().nonnegative(),
         instance_id:z.string().min(1).max(200),locale:z.enum(['ja','en']),model:z.string().regex(/^gpt-[a-zA-Z0-9.-]{1,90}$/)}).strict(),body);
-      const snapshot=workspace.snapshot();
+      const snapshot=workspace.snapshot({usage:true});
       if(input.revision!==snapshot.revision||input.instance_id!==snapshot.instance_id)throw new HttpError(409,'state_changed');
       if(input.start_date>input.end_date)throw new HttpError(400,'invalid_window');
-      const dataset=officeDataset(today,snapshot.reservations,false);
+      if(input.room_id!==undefined&&!officeRooms.some(r=>r.kind==='meeting'&&r.id===input.room_id))throw new HttpError(400,'invalid_room');
+      const target=input.room_id?snapshot.reservations.filter(r=>r.space_id===input.room_id):snapshot.reservations;
+      const dataset=officeDataset(today,target,false);
+      if(input.room_id){
+        // Scope the evidence and counts, but check alternatives against the full calendar.
+        dataset.roomFitContext.calendarRecords=snapshot.reservations;
+        dataset.coverage.start=snapshot.reservations.reduce((start,r)=>r.date<start?r.date:start,today);
+      }
       if(input.start_date<dataset.coverage.start||input.end_date>dataset.coverage.end)throw new HttpError(400,'invalid_window');
       return withMcpClient(dataset,async client=>{
         const checkCurrent=()=>{const latest=workspace.snapshot();if(latest.revision!==snapshot.revision||latest.instance_id!==snapshot.instance_id)throw new HttpError(409,'state_changed');};

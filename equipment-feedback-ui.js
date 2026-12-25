@@ -11,7 +11,10 @@ export function suggestionView(card,t){
       facts:[t('suggestionCapacity')+': '+f.capacity,
         ...(range?[t('suggestionPlanned')+': '+(range.min===range.max?range.min:range.min+'–'+range.max)]:[]),
         t('suggestionCount')+': '+f.oversized_count+' / '+f.total,
-        t('suggestionAlternatives')+': '+f.alternative_count+' / '+f.oversized_count],
+        t('suggestionAlternatives')+': '+f.alternative_count+' / '+f.oversized_count,
+        ...(f.alternative_rooms?.length?[
+          t('suggestionRoomOptions')+' · '+f.alternative_rooms.map(r=>r.name+' '+r.count+'/'+f.oversized_count).join(' · '),
+          t('suggestionPotential')+' · '+f.potential_minutes+' '+t('potentialMinutes')]:[])],
       limits:t('suggestionAllocationLimits')};
   }
   const name=card.evidence[0].space_name??t('equipmentUnmapped');
@@ -72,8 +75,9 @@ export function createEquipmentFeedbackUI({document,api,perform,getText,getLocal
     $('adminDescription').textContent=t('improvementUnifiedDescription');
     $('equipmentAnalyze').textContent=t(running?'improvementRunning':'improvementAnalyze');
     for(const id of ['equipmentStart','equipmentEnd','equipmentPreview','equipmentConsent','equipmentAnalyze'])$(id).disabled=isBusy()||!ready;
+    $('equipmentAnalyze').disabled=isBusy()||!ready||!$('equipmentConsent').checked;
     const unavailable=['enterprise_feedback','synthetic'].includes(source?.source)?'equipmentNoComments':source?.source==='error'?'equipment_read_error':'equipment_unavailable';
-    $('equipmentRunStatus').textContent=t(running?'equipmentWorking':ready?'equipmentSendNotice':unavailable);
+    $('equipmentRunStatus').textContent=!ready?'':t(running?'equipmentWorking':!$('equipmentConsent').checked?'equipmentSendNotice':session.configured?'improvementReady':'improvementKeyNeeded');
     const metrics=ready?[[t('equipmentSourceRows'),source.source_rows],[t('equipmentComments'),source.records],
       ...(report?[[t('equipmentRead'),report.reviewed_comments],[t('improvementUnifiedCandidates'),allCards().length]]:[])]:[];
     $('adminMetrics').hidden=!metrics.length;
@@ -159,6 +163,7 @@ export function createEquipmentFeedbackUI({document,api,perform,getText,getLocal
     showEvidence(t('agentTrace'),(stale()?t('improvementStale')+'\n\n':'')+periodText(result.period)+(result.allocation_period?'\n'+t('improvementSimulation')+': '+periodText(result.allocation_period):'')+'\n\n'+diagnosis+'\n\n'+(result.trace??[]).map((step,index)=>(index+1)+'. '+step.name+' '+JSON.stringify(step.arguments)+' / '+t(step.is_error?'agentToolFailed':'agentToolSucceeded')+(step.error_code?' / '+t('agentReason_'+step.error_code):'')).join('\n\n')+'\n\n'+t('agentModel')+': '+(result.model??session.model)+'\n'+t('agentTokens')+': '+(result.usage?.input_tokens??0)+' / '+(result.usage?.output_tokens??0));
   }
   $('improvementOptions').addEventListener('click',()=>{settingsExpanded=!settingsExpanded;render();});
+  $('equipmentConsent').addEventListener('change',render);
   $('equipmentForm').addEventListener('submit',event=>{event.preventDefault();perform(analyze);});
   $('equipmentPreview').addEventListener('click',()=>perform(()=>browse()));
   for(const id of ['equipmentStart','equipmentEnd'])$(id).addEventListener('change',scopeChanged);
@@ -176,8 +181,12 @@ export function createEquipmentFeedbackUI({document,api,perform,getText,getLocal
     if(button.dataset.equipmentFailure){trace();return;}
     if(button.dataset.equipmentMode){mode=button.dataset.equipmentMode;if(mode==='source')perform(()=>browse());else{page=0;render();}return;}
     if(button.dataset.equipmentSummary&&report){
-      showEvidence(t('improvementUnifiedReport'),(stale()?t('improvementStale')+'\n\n':'')+report.summary+'\n\n'+t('improvementScopeEquipment')+': '+periodText(report.period)+' / '+t('equipmentHistorical')+'\n'+t('equipmentRead')+': '+report.reviewed_comments
-        +(report.allocation?'\n\n'+t('improvementScopeAllocation')+': '+periodText(report.allocation.analysis.period)+' / '+t('improvementSimulation')+'\n'+t('improvementEligible')+': '+report.allocation.analysis.eligible_count+'\n'+t('improvementExcluded')+': '+Object.values(report.allocation.analysis.excluded).reduce((sum,n)=>sum+n,0)+'\n'+t(report.allocation.analysis.status==='insufficient_data'?'improvementInsufficient':report.allocation.analysis.status==='no_obvious_issue'?'improvementNoIssue':'improvementReviewRooms'):'')+'\n\n'+allCards().map(card=>suggestionText(card,t)).join('\n\n────────\n\n')+'\n\n'+t('improvementSourceBoundary')+'\n'+t('equipmentUnknown'));return;
+      // Only the shared simulation has a known mapping from feedback rooms to booking rooms.
+      const common=source?.source==='synthetic'?(report.allocation?.analysis.items??[]).filter(f=>
+        report.items.some(card=>card.evidence.some(e=>e.space_name==='会議室'+f.name))):[];
+      const priority=common.length?t('combinedChecks')+' '+common.map(f=>f.name).join(', ')+'\n\n':'';
+      showEvidence(t('improvementUnifiedReport'),(stale()?t('improvementStale')+'\n\n':'')+priority+report.summary+'\n\n'+t('improvementScopeEquipment')+': '+periodText(report.period)+' / '+t('equipmentHistorical')+'\n'+t('equipmentRead')+': '+report.reviewed_comments
+        +(report.allocation?'\n\n'+t('improvementScopeAllocation')+': '+periodText(report.allocation.analysis.period)+' / '+t('improvementSimulation')+'\n'+t('improvementEligible')+': '+report.allocation.analysis.eligible_count+'\n'+t('improvementExcluded')+': '+Object.values(report.allocation.analysis.excluded).reduce((sum,n)=>sum+n,0)+'\n'+t(report.allocation.analysis.status==='insufficient_data'?'improvementInsufficient':report.allocation.analysis.status==='no_obvious_issue'?'improvementNoIssue':'improvementReviewRooms')+(report.allocation.analysis.status==='review'?' '+report.allocation.analysis.review_count:''):'')+'\n\n'+allCards().map(card=>suggestionText(card,t)).join('\n\n────────\n\n')+'\n\n'+t('improvementSourceBoundary')+'\n'+t('equipmentUnknown'));return;
     }
     const item=button.dataset.equipmentSource;
     if(item!==undefined && preview?.items[Number(item)]){showEvidence(t('equipmentOriginal'),sourceText(preview.items[Number(item)]));return;}

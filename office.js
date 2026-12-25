@@ -1,6 +1,7 @@
+import MarkdownIt from './markdown-it.js';
 import { layoutAreas, layoutPosition, renderOfficeLayout } from './office-layout.js';
 import { ApiSession, ReviewComparison, visitorFetch, visitorResetText } from './session.js';
-import { applyLanguage, translator, errorKey } from './ui-i18n.js?v=skip-start';
+import { applyLanguage, translator, errorKey } from './ui-i18n.js?v=workspace-review';
 import { createCalendarUI } from './calendar-ui.js';
 import { createEquipmentFeedbackUI, renderSuggestionBoard, suggestionText } from './equipment-feedback-ui.js';
 import { createInsightsUI } from './insights-ui.js';
@@ -8,15 +9,16 @@ import { createReplayUI } from './replay-ui.js';
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Model output is untrusted. Render formatting without HTML, navigation or remote media.
+const answerMarkdown = new MarkdownIt({html:false,breaks:true,linkify:false})
+  .disable(['link','image','autolink']);
 const apiSession = new ApiSession();
 apiSession.bindNavigation(window);
 if(apiSession.source==='page')$('model').value=apiSession.model;
 const comparison = new ReviewComparison();
-const demoComparison = new ReviewComparison();
 const visitor=new URLSearchParams(location.search).get('demo')==='1';
 const suffix=visitor?'&demo=1':'&mode=normal';
-// Review steps use a public, stateless dataset outside the workspace.
-const requestOffice=(path,options)=>visitor && path.startsWith('/api/office/')?visitorFetch(path,options):fetch(path,options);
+const requestOffice=visitor?visitorFetch:fetch;
 let locale = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'ja';
 let t = translator(locale);
 let admin = location.pathname === '/admin';
@@ -29,9 +31,9 @@ const usageViews=['summary','spaces','review','comfort','ai'];
 const inspectionViews=['insights','improvements'];
 let comfortMode='thermal',lastSuggestedId=null;
 let improvementReport=null, improvementDraft=null, improvementRevision=null, improvementInstance=null, improvementLocale=null, improvementTrace=null;
-let improvementRunning=false;
+let improvementRunning=false,roomFocus=null;
 let working = false, disposed = false, generation = 0, operation = null, poll = null;
-let detail = {title:'',text:'',page:0}, editing = null, demoStep = -1;
+let detail = {title:'',text:'',page:0}, editing = null;
 let attendanceEditing=null;
 let liveFilters=null,liveData=null,liveGeneration=0,adminEditing=null,adminDeleting=null;
 let bulkClear=null,bulkMode='clear';
@@ -43,9 +45,9 @@ let planSource='manual',manualDraft='',calendarExport=null,calendarReviewReport=
 let joinOptions=[];
 let demoResetSnapshot=null;
 
-async function http(path, {body, headers = {}, signal, timeoutMs=70000, method = body === undefined ? 'GET' : 'POST'} = {}) {
+async function api(path, {body, headers = {}, signal, timeoutMs=70000, method = body === undefined ? 'GET' : 'POST'} = {}) {
   let response;
-  try{response=await requestOffice(path,{method,cache:'no-store',headers:{'Content-Type':'application/json',...headers},
+  try{response=await requestOffice('/api/office/'+path,{method,cache:'no-store',headers:{'Content-Type':'application/json',...headers},
     ...(body === undefined ? {} : {body:JSON.stringify(body)}),signal:signal ? AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)});}
   catch(error){if(error.name==='AbortError'||error.name==='TimeoutError')throw error;throw new Error('demo_network');}
   let result;
@@ -53,7 +55,6 @@ async function http(path, {body, headers = {}, signal, timeoutMs=70000, method =
   if (!response.ok) { const error = new Error(result.error || 'genericError');error.status=response.status;error.diagnostics=result.diagnostics;throw error; }
   return result;
 }
-const api = (path, options) => http('/api/office/'+path,options);
 function calendarExportChanged(){
   if(!calendarExport||!workspace)return false;
   if($('calendarExportStart').value!==calendarExport.start_date||$('calendarExportEnd').value!==calendarExport.end_date)return true;
@@ -158,7 +159,7 @@ $('errorDetails').addEventListener('click',()=>{
 function lock(value) {
   working=value;
   $('improvementForm').querySelectorAll('input,button').forEach(el=>{el.disabled=value;});
-  document.querySelectorAll('#intentForm button,#intentForm select,#intentForm textarea,#agendaContent button,#agendaContent select,#adminAskForm button,#adminQuery input,#adminQuery button,#liveQuery input,#liveQuery select,#liveQuery button,#adminEditForm input,#adminEditForm select,#adminEditForm button,#editForm input,#editForm select,#editForm button,#adminDeleteConfirm,[data-admin],#adminRefresh,#reviewDemo,#keyForm button:not(#clearKey),#proposalsTab,#bookingsTab,[data-close]').forEach(el=>{el.disabled=value;});
+  document.querySelectorAll('#intentForm button,#intentForm select,#intentForm textarea,#agendaContent button,#agendaContent select,#adminAskForm button,#adminQuery input,#adminQuery button,#liveQuery input,#liveQuery select,#liveQuery button,#adminEditForm input,#adminEditForm select,#adminEditForm button,#editForm input,#editForm select,#editForm button,#adminDeleteConfirm,[data-admin],#adminRefresh,#keyForm button:not(#clearKey),#proposalsTab,#bookingsTab,[data-close]').forEach(el=>{el.disabled=value;});
   $('attendanceForm').querySelectorAll('input,select,button').forEach(el=>{el.disabled=value;});
   document.querySelectorAll('.quickOptions button,.quickForm input,.quickForm select,.quickForm button').forEach(el=>{el.disabled=value;});
   $('joinConfirm').disabled=value||!joinOptions.length;
@@ -220,15 +221,16 @@ function renderDetail() {
     Object.assign(detail,content,{locale});
     if(content.stale)detail.title=t('improvementPrevious')+' / '+content.title;
   }
-  const pages=textPages(detail.text);detail.page=Math.min(detail.page,pages.length-1);
+  const continuous=detail.improvement?.kind==='evidence'||detail.equipment;
+  const pages=continuous?[detail.text]:textPages(detail.text);detail.page=Math.min(detail.page,pages.length-1);
   $('detailTitle').textContent=detail.title;$('detailText').textContent=pages[detail.page];
   $('detailPage').textContent=(detail.page+1)+' / '+pages.length;
   $('detailPrevious').disabled=detail.page===0;$('detailNext').disabled=detail.page===pages.length-1;
 }
-function showDetail(title, value, improvement=null) {
-  detail={title,text:typeof value==='string'?value:JSON.stringify(value,null,2),page:0,...(improvement?{improvement}:{})};
+function showDetail(title, value, improvement=null, equipment=false) {
+  detail={title,equipment,text:typeof value==='string'?value:JSON.stringify(value,null,2),page:0,...(improvement?{improvement}:{})};
   $('historyHelpLink').hidden=true;
-  renderDetail();if(!$('detailDialog').open)$('detailDialog').showModal();
+  renderDetail();if(!$('detailDialog').open)$('detailDialog').showModal();$('detailDialog').scrollTop=0;
 }
 const facilityPaths={
   monitor:'<rect x="4" y="5" width="32" height="23" rx="1"/><path d="M14 35h12M20 28v7"/>',
@@ -297,15 +299,17 @@ function renderKeyConfigBadge() {
 }
 function visitorLabels(en){
   const choose=(ja,english)=>en?english:ja;
-  const sample=choose('体験用サンプル','Visitor sample');
+  const sample=visitor?choose('体験用サンプル','Visitor sample'):choose('架空のサンプルデータ','Simulated sample data');
   return {
     simulation:sample,comfortSource:sample,equipmentSource:sample,
-    demoResetHint:visitorResetText(en),
+    demoResetHint:visitor?visitorResetText(en):'',
     planPlaceholder:choose('14時30分から1時間、東エリアで静かな席を探して。16時から30分、4人でホワイトボードのある会議室を使いたい。','A quiet desk in the east area from 14:30 for one hour, then a meeting room with a whiteboard at 16:00 for 4 people for 30 minutes.'),
     modeHelp:choose('文章は「予定を整理する」で OpenAI に送信します。個人情報は入力しないでください。','Planning sends your text to OpenAI. Use fictional details only.'),
     privacy:choose('AI 分析では入力内容と対象の模擬データを OpenAI に送信します。個人情報は入力しないでください。','AI analysis sends input and relevant sample data to OpenAI. Use fictional details only.'),
     boundary:choose('体験モード専用の架空データです。通常画面や他のブラウザーとは共有しません。','Sample data for this browser only, separate from the regular workspace.'),
     helpText:choose('午前9時から午後6時まで。ホームの体験モードで会議の人数を変更できます。','Hours are 09:00–18:00. Change the meeting size on the visitor home screen.'),
+    comfortDetails:choose('模擬データです。現在の状態は示しません。','Sample feedback does not indicate current conditions.'),
+    equipment_consent:choose('模擬コメントの送信に同意してください。','Confirm sending sample comments.'),
     comfortDescription:choose('架空の申告と満足度を集計。申告件数は発生率ではありません。','Simulated thermal reports and survey scores. Counts do not represent incidence rates.'),
     equipmentLocalPreview:choose('架空のコメントです。閲覧だけでは AI に送信しません。','Sample comments. Viewing them does not call AI.'),
     equipmentConsent:choose('期間内の模擬コメント、日付、空間名、評価を OpenAI に送信することに同意します。','Send the selected sample comments, dates, space names and ratings to OpenAI.'),
@@ -325,7 +329,9 @@ function visitorLabels(en){
 function setupLanguage() {
   equipmentUI?.languageChanged();
   const translate=translator(locale);
-  const labels=visitor?visitorLabels(locale==='en'):{};
+  const sample=visitorLabels(locale==='en');
+  const labels=visitor?sample:workspace?.admin_features?.sample_reports
+    ? Object.fromEntries(Object.entries(sample).filter(([key])=>/^(comfort|equipment|improvementFeedback|improvementSource|replay)/.test(key))) : {};
   t=key=>labels[key]??translate(workspace?.deployment==='cloud'?({simulation:'cloudSimulation',boundary:'cloudBoundary',adminWriteBoundary:'cloudAdminBoundary'}[key]??key):key);
   applyLanguage(locale);$('language').value=locale;
   if(visitor){
@@ -374,7 +380,7 @@ function facts(item, request) {
   return '<div class="facts"><div><small>'+t('date')+'</small>'+escape(date)+'</div><div><small>'+t('time')+'</small>'+escape(time)+'</div><div><small>'+t('people')+'</small>'+escape(item.people??'?')+'</div><div><small>'+t('duration')+'</small>'+escape(item.duration??'?')+'</div></div>';
 }
 function endOf(r) {const value=Number(r.time.slice(0,2))*60+Number(r.time.slice(3))+r.duration;return String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');}
-function meetingState(record){return record.source==='attendance'&&record.status==='reserved'?'attending':record.status;}
+function meetingState(record){return record.missed?'unused':record.source==='attendance'&&record.status==='reserved'?'attending':record.status;}
 function employeeRecords(){
   return [...new Map([...(workspace?.meetings??[]),...(workspace?.meeting_history??[]),...(workspace?.current_meetings??[])].map(r=>[r.id,r])).values()];
 }
@@ -616,18 +622,23 @@ async function sync() {
     closeSkipStart();
     tell('state_changed',true);
   }
-  const deploymentChanged=workspace?.deployment!==result.deployment;
+  const deploymentChanged=workspace?.deployment!==result.deployment||workspace?.admin_features?.sample_reports!==result.admin_features?.sample_reports;
+  const reset=restarted||(result.reset_generation??0)>(workspace?.reset_generation??0);
   const purgedChanged=workspace&&(result.purged_ids??[]).some(id=>!(workspace.purged_ids??[]).includes(id));
+  if(purgedChanged||reset){
+    $('callsDialog').close();$('callsContent').textContent='';
+    roomFocus=null;
+  }
   if(purgedChanged){
     plan=null;selectedBookingId=null;agendaIndex=0;adminData=null;adminTrace=null;
     improvementReport=null;improvementDraft=null;improvementTrace=null;chatText='';chatTrace=null;
   }
-  if(restarted||(result.reset_generation??0)>(workspace?.reset_generation??0)){
+  if(reset){
     plan=null;selectedBookingId=null;agendaIndex=0;agendaTab='proposals';
     calendarUI?.clear();calendarExport=null;calendarReviewReport=null;
     adminData=null;adminTrace=null;liveData=null;adminPage=0;joinOptions=[];renderJoinOptions();
     improvementReport=null;improvementDraft=null;improvementTrace=null;chatText='';chatTrace=null;
-    comparison.clear();demoComparison.clear();
+    comparison.clear();
     equipmentUI?.clear();
     for(const id of ['detailDialog','roomDialog','editDialog','attendanceDialog','adminEditDialog','adminDeleteDialog','bulkClearDialog'])$(id).close();
     adminEditing=null;adminDeleting=null;bulkClear=null;editing=null;attendanceEditing=null;
@@ -1007,6 +1018,7 @@ $('keyForm').addEventListener('submit',event=>{
   catch(error){$('keyStatus').textContent=t(errorKey(error));}
 });
 $('clearKey').addEventListener('click',()=>{
+  $('callsDialog').close();$('callsContent').textContent='';
   generation++;operation?.abort();apiSession.clear();calendarReviewReport=null;$('key').value='';chatText='';chatTrace=null;
   historyGeneration++;improvementReport=null;improvementDraft=null;improvementTrace=null;
   equipmentUI?.clear();
@@ -1025,7 +1037,7 @@ function rowsPerPage(){
 }
 function tableMarkup(headers,rows,manage=false){
   if(!rows.length)return '<div class="empty">'+t('noRows')+'</div>';
-  return '<div class="tableBox '+(manage?'liveTable':'')+'"><table><thead><tr>'+headers.map(h=>'<th>'+escape(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map((r,i)=>'<tr>'+r.cells.map(c=>'<td><span class="cellValue" title="'+escape(c)+'">'+escape(c)+'</span></td>').join('')+'<td><div class="rowActions"><button data-row="'+i+'" data-label="view">'+t('view')+'</button>'+(manage?(r.detail.deleted?'<button data-row="'+i+'" data-admin-action="restore">'+t('restoreReservation')+'</button><button class="danger" data-row="'+i+'" data-admin-action="purge">'+t('purgeReservation')+'</button>':(r.detail.status==='in_progress'?'<button data-row="'+i+'" data-admin-action="finish">'+t('adminFinish')+'</button>':r.detail.organizer_reservation_id?'':'<button data-row="'+i+'" data-admin-action="edit">'+t('editReservation')+'</button>')+(r.detail.status==='reserved'?'<button data-row="'+i+'" data-admin-action="cancel">'+t('cancel')+'</button>':'')+'<button data-row="'+i+'" data-admin-action="delete">'+t('deleteReservation')+'</button>'):'')+'</div></td></tr>').join('')+'</tbody></table></div>';
+  return '<div class="tableBox '+(manage?'liveTable':'')+'"><table><thead><tr>'+headers.map(h=>'<th>'+escape(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map((r,i)=>'<tr>'+r.cells.map(c=>'<td><span class="cellValue" title="'+escape(c)+'">'+escape(c)+'</span></td>').join('')+'<td><div class="rowActions"><button data-row="'+i+'" data-label="view">'+t('view')+'</button>'+(manage?(r.detail.deleted?'<button data-row="'+i+'" data-admin-action="restore">'+t('restoreReservation')+'</button><button class="danger" data-row="'+i+'" data-admin-action="purge">'+t('purgeReservation')+'</button>':(r.detail.status==='in_progress'?'<button data-row="'+i+'" data-admin-action="finish">'+t('adminFinish')+'</button>':r.detail.organizer_reservation_id?'':'<button data-row="'+i+'" data-admin-action="edit">'+t('editReservation')+'</button>')+(r.detail.status==='reserved'&&!r.detail.missed?'<button data-row="'+i+'" data-admin-action="cancel">'+t('cancel')+'</button>':'')+'<button data-row="'+i+'" data-admin-action="delete">'+t('deleteReservation')+'</button>'):'')+'</div></td></tr>').join('')+'</tbody></table></div>';
 }
 
 function liveTable(){
@@ -1196,17 +1208,30 @@ function historyTable(){
   const r=adminData?.result;if(!r)return {headers:[],rows:[]};
   if(adminTab==='comfort'){
     if(comfortMode==='thermal')return {headers:[t('room'),t('hotReports'),t('coldReports'),t('comfortPeriod'),t('details')],rows:r.items.filter(x=>x.hot_reports+x.cold_reports).map(x=>({cells:[x.location,x.hot_reports,x.cold_reports,periodLabel(x.thermal_period)],detail:t('comfortSource')+'\n'+x.location+'\n'+periodLabel(x.thermal_period)+'\n'+t('comfortDetails')}))};
-    return {headers:[t('room'),t('questionGroup'),t('comfortResponses'),t('comfortScore'),t('details')],rows:r.items.flatMap(x=>x.surveys.map(s=>({cells:[x.location,s.question_group,s.responses,s.mean_score],detail:t('comfortSource')+'\n'+x.location+' / '+s.question_group+'\n'+periodLabel(s.period)+'\n'+t('comfortDetails')+(s.responses<3?'\n'+t('comfortInsufficient'):'')})))};
+    return {headers:[t('room'),t('questionGroup'),t('comfortResponses'),t('comfortScore'),t('details')],rows:r.items.flatMap(x=>x.surveys.map(s=>({cells:[x.location,s.question_group,s.responses,s.mean_score],detail:t('comfortSource')+'\n'+x.location+' / '+s.question_group+'\n'+periodLabel(s.period)+'\n'+t('comfortDetails')+(s.responses<3?'\n'+t('comfortInsufficient'):'')
+      +(r.source==='synthetic'?(x.sample_comments??[]).map(c=>'\n\n'+c.date+' · '+c.score+'/10\n'+c.comment).join(''):'')})))};
   }
-  if(adminTab==='summary')return {headers:[t('room'),t('total'),t('used'),t('pendingCount'),t('details')],rows:r.items.map(x=>({cells:[x.name,x.total,x.used,x.total-x.used],detail:x}))};
+  if(adminTab==='summary')return {headers:[t('room'),t('total'),t('used'),t('unused'),t('pendingCount'),t('details')],rows:r.items.map(x=>({cells:[x.name,x.total,x.used,x.unused_not_precancelled??0,x.total-x.used-(x.unused_not_precancelled??0)],detail:x}))};
   if(adminTab==='spaces')return {headers:[t('room'),t('people'),t('state'),t('details')],rows:r.items.map(x=>({cells:[x.space_name??x.name,x.capacity_reported??t('unknown'),x.type],detail:x}))};
-  return {headers:[t('room'),t('eligible'),t('unused'),t('state'),t('details')],rows:r.items.map(x=>({cells:[x.name,x.eligible_reservations,x.unused_count,t(x.status==='review'?'reviewLabel':x.status)],detail:x}))};
+  return {headers:[t('room'),t('eligible'),t('unused'),t('state'),t('details')],rows:r.items.map(x=>({cells:[x.name,x.eligible_reservations,x.unused_count,t(x.status==='review'?'reviewLabel':x.status)],detail:reviewDetails(x)}))};
+}
+function reviewDetails(x){
+  const en=locale==='en';
+  return [x.name+' · '+t(x.status==='review'?'reviewLabel':x.status),
+    t('total')+' '+x.total_records+' / '+t('eligible')+' '+x.eligible_reservations,
+    t('unused')+' '+x.unused_count+' / '+x.eligible_reservations+' ('+(x.unused_percent==null?'—':x.unused_percent+'%')+')',
+    (en?'Excluded · cancelled ':'除外 · 事前取消 ')+x.excluded_precancelled+(en?' · unknown ':' · 未確定 ')+x.excluded_unknown,
+    t('currentDataNote'),...(x.evidence??[]).map(item=>item.date+' · '+item.reservation_id)].join('\n\n');
 }
 function periodLabel(period){return [period?.start??'—',period?.end??'—'].join(' → ');}
 function improvementStale(period=improvementReport?.period,revision=improvementRevision,instance=improvementInstance){
   return !period || revision!==workspace?.revision || instance!==workspace?.instance_id
     || period.start_date!==$('improvementStart').value || period.end_date!==$('improvementEnd').value;
 }
+$('clearRoomFocus').addEventListener('click',()=>{
+  roomFocus=null;improvementReport=null;improvementDraft=null;improvementTrace=null;
+  adminPage=0;tell('adminReady');renderAdmin();
+});
 function renderImprovements(){
   if($('detailDialog').open&&detail.improvement)renderDetail();
   const report=improvementReport,stale=improvementStale();
@@ -1236,7 +1261,7 @@ async function analyzeImprovements(){
   const current=++historyGeneration,language=locale,auth=apiSession.begin('Office improvement investigation'),revision=workspace.revision,instance=workspace.instance_id;
   improvementReport=null;improvementDraft=null;improvementTrace=null;improvementRunning=true;renderAdmin();
   try{
-    const response=await api('improvements',{body:{start_date:start,end_date:end,revision,instance_id:instance,locale:language,model:apiSession.model},headers:auth.headers,signal:auth.signal,timeoutMs:120000});
+    const response=await api('improvements',{body:{start_date:start,end_date:end,...(roomFocus?{room_id:roomFocus}:{}),revision,instance_id:instance,locale:language,model:apiSession.model},headers:auth.headers,signal:auth.signal,timeoutMs:120000});
     if(disposed||current!==historyGeneration||adminTab!=='improvements')return;
     if(response.revision!==workspace.revision||response.instance_id!==workspace.instance_id)throw new Error('state_changed');
     improvementReport=response.analysis;improvementDraft=response.draft;improvementLocale=language;
@@ -1310,6 +1335,9 @@ function renderAdmin(){
   $('adminView').classList.toggle('combinedView',adminTab==='improvements'&&improvementScope()==='combined');
   $('improvementScopeControls').hidden=adminTab!=='improvements';
   $('improvementScope').disabled=working;
+  $('clearRoomFocus').hidden=!roomFocus;
+  $('clearRoomFocus').disabled=working;
+  if(roomFocus)$('clearRoomFocus').textContent=(workspace.rooms.find(r=>r.id===roomFocus)?.name??roomFocus)+(locale==='en'?' only · Show all':'のみ · 全室に戻す');
   $('adminClear').hidden=adminTab!=='live'||!workspace?.admin_crud;
   $('adminBulkPurge').hidden=adminTab!=='live'||!workspace?.admin_crud;
   $('adminRefresh').hidden=adminTab==='ai'||(adminTab==='improvements'&&improvementScope()==='allocation');
@@ -1328,20 +1356,19 @@ function renderAdmin(){
     for(const [id,key] of [['improvementStart','start_date'],['improvementEnd','end_date']])if(!$(id).value)$(id).value=workspace.demo_history?.[key]??workspace.today;
     if(workspace.demo_history)$('adminDescription').textContent+=' '+t('historicalDemoNote')+' '+workspace.demo_history.start_date+' → '+workspace.demo_history.end_date+' / '+workspace.demo_history.count;
   }
+  $('adminResults').classList.toggle('comfortTable',adminTab==='comfort');
   $('comfortControls').hidden=adminTab!=='comfort';
   $('comfortPeriod').hidden=adminTab!=='comfort';
   $('comfortPeriod').textContent=t('comfortPeriod')+': '+periodLabel(comfortMode==='thermal'?adminData?.result.thermal_period:adminData?.result.satisfaction_period);
+  $('adminMetrics').classList.toggle('bookingMetrics',adminTab==='live');
   $('adminMetrics').classList.toggle('feedbackMetrics',adminTab==='comfort');
   if(adminTab==='improvements'&&improvementScope()!=='allocation')document.querySelector('.adminNav [data-i18n="boundary"]').textContent=t('equipmentBoundary');
   else if(adminTab==='comfort')document.querySelector('.adminNav [data-i18n="boundary"]').textContent=t('comfortSource');
   else document.querySelector('.adminNav [data-i18n="boundary"]').textContent=t('boundary');
   $('comfortThermal').classList.toggle('active',comfortMode==='thermal');$('comfortSurvey').classList.toggle('active',comfortMode==='survey');
   $('adminTrace').hidden=['comfort','insights','replay'].includes(adminTab);
-  $('adminQuery').hidden=!query;$('adminAskForm').hidden=adminTab!=='ai';$('reviewTools').hidden=!visitor||adminTab!=='review';
-  if(visitor&&adminTab==='review'){
-    $('reviewDemo').textContent=(locale==='en'?'Try a sample batch':'未利用の変化を試す')+' '+((demoStep+1)%4+1)+'/4';
-    if(adminData?.batch)$('adminDescription').textContent=(locale==='en'?'Sample batch ':'独立サンプル ')+adminData.batch+'/4 · '+t('demoDesc');
-  }
+  $('adminQuery').hidden=!query;$('adminAskForm').hidden=adminTab!=='ai';
+  $('comparisonStatus').hidden=!visitor||adminTab!=='review'||!adminData?.comparison;
   $('liveQuery').hidden=adminTab!=='live'||!workspace?.admin_crud;
   if(!$('liveRoom').options.length&&workspace){$('liveRoom').innerHTML='<option value="">'+t('allStates')+'</option>'+workspace.rooms.map(r=>'<option value="'+escape(r.id)+'">'+escape(r.name)+'</option>').join('');}
   if($('liveRoom').options.length)$('liveRoom').options[0].textContent=t('allStates');
@@ -1364,7 +1391,7 @@ function renderAdmin(){
     }
   }
   const counts=liveData?.counts??{};
-  const metrics=adminTab==='live'?[[t('filteredRecords'),counts.total??0],[t('active'),counts.in_progress??0],[t('endedCount'),counts.completed??0],[t('attendanceCount'),counts.attendance??0],[t('deleted'),counts.deleted??0]]
+  const metrics=adminTab==='live'?[[t('filteredRecords'),counts.total??0],[t('active'),counts.in_progress??0],[t('endedCount'),counts.completed??0],[t('unused'),counts.unused??0],[t('attendanceCount'),counts.attendance??0],[t('deleted'),counts.deleted??0]]
     :adminTab==='ai'?[]:adminTab==='comfort'?adminData?.result.source_rows?[[t('comfortThermal'),adminData.result.source_rows.aircon],[t('comfortSurvey'),adminData.result.source_rows.satisfaction]]:[]:adminData?[[t(adminTab==='spaces'?'spaces':'total'),adminData.result.total_records??adminData.result.total??adminData.result.total_spaces??0],[t('reviewCount'),adminData.result.review_count??'—']]:[];
   $('adminTrace').textContent=t(adminTab==='live'?'workspaceDetails':'raw');
   $('adminTrace').disabled=false;
@@ -1379,16 +1406,30 @@ function renderAdmin(){
     renderImprovements();return;
   }
   if(adminTab==='ai'){
-    const pages=textPages(chatText||t('aiEmpty'),Math.max(100,innerHeight-450));adminPage=Math.max(0,Math.min(adminPage,pages.length-1));
-    $('adminResults').innerHTML='<div class="answerBox">'+escape(pages[adminPage])+'</div>';setAdminPager(pages.length);return;
+    const results=$('adminResults'),answer=chatText||t('aiEmpty');
+    if(results.firstElementChild?.classList.contains('answerBox')!==true||results.firstElementChild?.renderedAnswer!==answer){
+      results.innerHTML='<div class="answerBox" tabindex="0" role="region" aria-label="'+escape(t('answer'))+'">'+answerMarkdown.render(answer)+'</div>';
+      if(results.firstElementChild)results.firstElementChild.renderedAnswer=answer;
+    }
+    $('adminTrace').disabled=!chatTrace;adminPage=0;setAdminPager(1);return;
   }
   const data=adminTab==='live'?liveTable():historyTable();
   const size=rowsPerPage(),count=Math.max(1,Math.ceil(data.rows.length/size));adminPage=Math.max(0,Math.min(adminPage,count-1));
   $('adminResults').innerHTML=tableMarkup(data.headers,data.rows.slice(adminPage*size,(adminPage+1)*size),adminTab==='live'&&workspace?.admin_crud);
+  if(adminTab==='comfort'&&comfortMode==='survey'){
+    $('adminResults').querySelectorAll('tbody tr').forEach(row=>{
+      const cell=row.cells[3],score=Number(cell.textContent||NaN);
+      if(!Number.isFinite(score)||score<0||score>10)return;
+      const bar=document.createElement('meter');
+      bar.min=0;bar.max=10;bar.low=5;bar.optimum=10;bar.value=score;
+      bar.setAttribute('aria-hidden','true');cell.append(bar);
+    });
+  }
   if(adminTab==='comfort'&&!['enterprise_sample','synthetic'].includes(adminData?.result.source))$('adminResults').innerHTML='<p class="small">'+escape(t('comfortUnavailable'))+'</p>';
   if(adminTab==='review'&&adminData?.comparison){
     const cmp=adminData.comparison;
-    $('comparisonStatus').textContent=t(cmp.state)+(cmp.state==='compared'?' / '+t('new')+': '+cmp.counts.new+' / '+t('ongoing')+': '+cmp.counts.ongoing:'');
+    $('comparisonStatus').textContent=[t(cmp.state),...(cmp.state==='compared'
+      ? Object.entries(cmp.counts).map(([key,n])=>t(key)+' '+n):[])].join(' / ');
   }else $('comparisonStatus').textContent='';
   setAdminPager(count);
 }
@@ -1437,6 +1478,7 @@ async function refreshAdminSection() {
   else await runHistory();
 }
 function selectAdminView(view){
+  tell('adminReady');
   equipmentUI?.leave();replayUI?.stop();
   historyGeneration++;adminTab=view;adminPage=0;adminData=null;adminTrace=null;renderAdmin();
   if(view!=='ai'&&(view!=='improvements'||improvementScope()!=='allocation'))return perform(refreshAdminSection);
@@ -1446,6 +1488,8 @@ $('adminRefresh').addEventListener('click',()=>perform(async()=>{if(equipmentUI?
 $('adminPrevious').addEventListener('click',()=>{if(equipmentUI?.isActive()){equipmentUI.next(-1);return;}adminPage--;renderAdmin();});
 $('adminNext').addEventListener('click',()=>{if(equipmentUI?.isActive()){equipmentUI.next(1);return;}adminPage++;renderAdmin();});
 $('improvementScope').addEventListener('change',()=>{
+  roomFocus=null;
+  tell('adminReady');
   historyGeneration++;improvementReport=null;improvementDraft=null;improvementTrace=null;
   if(detail.improvement){detail={title:'',text:'',page:0};$('detailDialog').close();}
   equipmentUI.clear();adminPage=0;renderAdmin();
@@ -1467,6 +1511,11 @@ $('adminResults').addEventListener('click',event=>{
   const item=rows[adminPage*rowsPerPage()+Number(button.dataset.row)];
   if(!item)return;
   if(button.dataset.adminAction){if(working)return;return button.dataset.adminAction==='edit'?openAdminEditor(item.detail):openAdminDelete(item.detail,button.dataset.adminAction);}
+  if(adminTab==='live'&&item.detail.missed){
+    const m=item.detail;
+    showDetail(t('details'),[m.name+' · '+t('unused'),m.date+' '+m.time+'–'+m.end_time,m.title,m.booked_by,t('unstartedHistory'),m.id].join('\n'));
+    return;
+  }
   showDetail(t('details'),item.detail);
 });
 $('adminTrace').addEventListener('click',()=>{
@@ -1475,14 +1524,14 @@ $('adminTrace').addEventListener('click',()=>{
     if(!improvementTrace)return;
     showDetail('','',{kind:'trace'});return;
   }
-  showDetail(t(adminTab==='live'?'workspaceDetails':'raw'),t(adminTab==='live'?'snapshotNote':'traceNote')+'\n\n'+JSON.stringify(adminTab==='ai'?chatTrace:adminTab==='live'?workspace:adminTrace,null,2));
+  if(adminTab==='live')return showDetail(t('workspaceDetails'),t('snapshotNote')+'\n\n'+JSON.stringify(workspace,null,2));
+  const trace=adminTab==='ai'?chatTrace:adminTrace;
+  if(!trace)return;
+  $('callsContent').innerHTML='<ol>'+(trace.trace??trace.calls??[]).map(step=>
+    '<li><strong>'+escape(step.name)+'</strong><pre>'+escape(JSON.stringify(step.arguments??{},null,2))+'</pre></li>'
+  ).join('')+'</ol><details><summary>'+(locale==='ja'?'元のデータを表示':'Show raw data')+'</summary><pre>'+escape(JSON.stringify(trace,null,2))+'</pre></details>';
+  $('callsDialog').showModal();$('callsDialog').scrollTop=0;
 });
-$('reviewDemo').addEventListener('click',()=>perform(async()=>{
-  demoStep=(demoStep+1)%4;if(demoStep===0)demoComparison.clear();
-  const payload=await http('/api/review-demo?step='+demoStep);if(disposed)return;
-  adminData={batch:demoStep+1,result:payload.result,comparison:demoComparison.check(payload.result.comparison_snapshot)};
-  adminTrace=payload;adminPage=0;renderAdmin();showDetail(t('reviewDemo')+' '+(demoStep+1)+' / 4',t('demoDesc')+'\n\n'+t(adminData.comparison.state));
-}));
 $('adminAskForm').addEventListener('submit',event=>{
   event.preventDefault();perform(async()=>{
     if(!apiSession.configured)throw new Error('keyRequired');
@@ -1509,12 +1558,14 @@ calendarUI=createCalendarUI({document,api,perform,getWorkspace:()=>workspace,get
     pane='plan';renderCalendarInput();renderMobile();$('exportCalendar').focus?.();
   }});
 equipmentUI=createEquipmentFeedbackUI({document,api,perform,getText:()=>t,getLocale:()=>locale,isActive:()=>admin&&adminTab==='improvements'&&improvementScope()!=='allocation',getWorkspace:()=>workspace,isCompact:()=>innerHeight<=500,isBusy:()=>working,session:apiSession,tell,
-  showEvidence:(title,text)=>{showDetail(title,text);detail.equipment=true;},
+  showEvidence:(title,text)=>showDetail(title,text,null,true),
   clearEvidence:()=>{if(detail.equipment){detail={title:'',text:'',page:0};$('detailTitle').textContent='';$('detailText').textContent='';$('detailDialog').close();}}});
 replayUI=createReplayUI({document,api,perform,getText:()=>t,getLocale:()=>locale,isActive:()=>admin&&adminTab==='replay',setPager:setAdminPager});
 insightsUI=createInsightsUI({document,api,perform,getText:()=>t,getLocale:()=>locale,isActive:()=>admin&&adminTab==='insights',getWorkspace:()=>workspace,
   setPager:setAdminPager,
-  onInvestigate:period=>{equipmentUI?.leave();$('improvementScope').value='allocation';$('improvementStart').value=period.start_date;$('improvementEnd').value=period.end_date;
+  onInvestigate:(period,room)=>{
+    roomFocus=room;improvementReport=null;improvementDraft=null;improvementTrace=null;
+    equipmentUI?.leave();$('improvementScope').value='allocation';$('improvementStart').value=period.start_date;$('improvementEnd').value=period.end_date;
     return selectAdminView('improvements');}});
 if(!$('improvementScope').value)$('improvementScope').value='allocation';
 // Wait for the AI settings and workspace before allowing the first request.

@@ -1184,3 +1184,35 @@ test('一括削除HTTP：同一Origin・POST・確認・期限を検証し、未
   assert.equal((await call('admin/clear',input)).body.deleted_count,3);
   assert.equal((await call('admin/reservations?state=not_deleted')).body.total,90);
 });
+
+test('開始時刻を過ぎた未開始の座席と会議は管理・MCPで同じ未利用となり、元の状態は変えない',async()=>{
+  const record=(id,name,time,overrides={})=>{
+    const room=officeRooms.find(r=>r.name===name);
+    const start=Number(time.slice(0,2))*60+Number(time.slice(3));
+    return purgeFixture(id,{date:today,deleted:false,status:'reserved',actual_start:null,actual_end:null,
+      space_id:room.id,name,time,start,end:start+30,request:{date:today,time,duration:30,people:1,kind:room.kind,features:[]},...overrides});
+  };
+  const initialReservations=[record('desk','E-027','16:15'),record('meeting','D','10:30'),
+    record('on-time','B','17:00'),record('future','G','17:30'),record('active','E','16:45',{status:'in_progress'}),
+    record('cancel','D','11:00',{status:'cancelled'}),record('deleted','B','13:30',{deleted:true}),
+    record('join','D','14:00',{source:'attendance'})];
+  const workspace=createCoreMeetingState({rooms:officeRooms,now:instant,initialReservations});
+  assert.equal(workspace.queryReservations({state:'unused'}).total,0);
+  const before=workspace.snapshot().reservations;
+  workspace.advanceClock(today,'17:00');
+  const call=api(null,{workspace}),args={start_date:today,end_date:today,limit:100};
+  const list=await call('admin/reservations?state=unused');
+  assert.equal(list.body.counts.unused,2);
+  assert.deepEqual(list.body.items.map(r=>r.id),['desk','meeting']);
+  assert.equal(workspace.queryReservations({state:'reserved'}).total,2);
+  assert.equal(workspace.snapshot().meeting_history.some(r=>r.id==='desk'),true);
+  const get=async(name,extra={})=>(await call('data/call',{name,arguments:{...args,...extra}})).body.result.structuredContent.result;
+  const summary=await get('summarize_reservations');
+  assert.equal(summary.items.reduce((n,x)=>n+x.unused_not_precancelled,0),2);
+  const review=await get('detect_unused_reservations',{min_reservations:2,min_unused:1,min_unused_percent:50});
+  assert.equal(review.review_count,0);
+  assert.equal(review.items.find(r=>r.name==='E-027').unused_percent,100);
+  assert.equal(review.items.find(r=>r.name==='D').excluded_precancelled,1);
+  assert.equal(review.items.reduce((n,r)=>n+r.excluded_unknown,0),3);
+  assert.deepEqual(workspace.snapshot().reservations,before);
+});

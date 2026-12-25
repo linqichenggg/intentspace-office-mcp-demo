@@ -4,7 +4,9 @@ import { argv, env } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { loopbackHttpOrigin } from './http-utils.js';
 
-const files = ['home.html', 'home.js', 'index.html', 'styles.css', 'app.js', 'ai.js', 'session.js', 'office.html', 'office.css', 'office.js', 'ui-i18n.js', 'office-layout.js', 'calendar-ui.js', 'equipment-feedback-ui.js', 'insights-ui.js', 'replay-ui.js'];
+const files = ['home.html', 'home.js', 'index.html', 'styles.css', 'app.js', 'ai.js', 'session.js', 'office.html', 'office.css', 'office.js', 'ui-i18n.js', 'office-layout.js', 'calendar-ui.js', 'equipment-feedback-ui.js', 'insights-ui.js', 'replay-ui.js', 'markdown-it.js'];
+const assetSource = file => new URL(file==='markdown-it.js'
+  ? './node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs' : file,import.meta.url);
 const pageAliases = [
   ['/','home.html'], ['/arrival-replay','home.html'], ['/admin','office.html'], ['/history','index.html']
 ];
@@ -15,14 +17,14 @@ async function buildAssets() {
   await mkdir(target,{recursive:true});
   const existing = await readdir(target);
   if (existing.some(file=>!files.includes(file))) throw new Error('公開資産ディレクトリに未承認のファイルがあります');
-  for (const file of files) await copyFile(new URL(file,import.meta.url),new URL(file,target));
+  for (const file of files) await copyFile(assetSource(file),new URL(file,target));
   console.log(`公開する Web 資産：${files.join(', ')}。TSG配置の派生モデルを含みます。企業CSV・原図画像は含みません。`);
 }
 
 export async function serveAsset(req,res,path) {
   const file = assets.get(path);
   if (!file || !['GET','HEAD'].includes(req.method)) return false;
-  const body = req.method === 'GET' ? await readFile(new URL(file,import.meta.url)) : undefined;
+  const body = req.method === 'GET' ? await readFile(assetSource(file)) : undefined;
   const type = file.endsWith('.html') ? 'text/html' : file.endsWith('.css') ? 'text/css' : 'text/javascript';
   res.setHeader('Content-Type',type+'; charset=utf-8');
   res.end(body);

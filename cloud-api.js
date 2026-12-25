@@ -6,7 +6,7 @@ import { arrivalReplayPath } from './real-replay.js';
 
 const workspaceCookie='__Host-intentspace-workspace';
 const workspaceToken=/^[a-f0-9]{64}$/;
-const publicAssets=new Set(['/home.html','/home.js','/index.html','/styles.css','/app.js','/ai.js','/session.js','/office.html','/office.css','/office.js','/ui-i18n.js','/office-layout.js','/calendar-ui.js','/equipment-feedback-ui.js','/insights-ui.js','/replay-ui.js']);
+const publicAssets=new Set(['/home.html','/home.js','/index.html','/styles.css','/app.js','/ai.js','/session.js','/office.html','/office.css','/office.js','/ui-i18n.js','/office-layout.js','/calendar-ui.js','/equipment-feedback-ui.js','/insights-ui.js','/replay-ui.js','/markdown-it.js']);
 
 // Both public hostnames and all workspace cookies share the budget for this key.
 const demoQuota = env => env.DEMO_AI_QUOTA.getByName('public-demo');

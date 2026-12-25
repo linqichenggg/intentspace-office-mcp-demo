@@ -19,6 +19,7 @@ import {createReplayUI} from './replay-ui.js';
 import {createEquipmentFeedback,feedbackSelection,runEquipmentFeedbackAgent} from './equipment-feedback.js';
 import {withMcpClient} from './mcp-client.js';
 import {ApiSession,ReviewComparison} from './session.js';
+import MarkdownIt from 'markdown-it';
 import {translator,errorKey} from './ui-i18n.js';
 import {activeArrivalReactions,applyArrivalReaction,arrivalReactionReason} from './arrival-reactions.js';
 
@@ -846,11 +847,11 @@ async function employeeUi({dayParser,answerer,calendarAgent,calendarFault,proact
     catch(error){options.signal?.throwIfAborted();return errorResponse(error);}
   }
   const source=readFileSync(new URL('./office.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'');
-  const run=new (Object.getPrototypeOf(async function(){}).constructor)('ApiSession','ReviewComparison','translator','errorKey','applyLanguage','document','window','fetch','location','history','innerWidth','innerHeight','matchMedia','setInterval','clearInterval','layoutAreas','layoutPosition','renderOfficeLayout','createCalendarUI','createEquipmentFeedbackUI','renderSuggestionBoard','suggestionText','createInsightsUI','createReplayUI',source+'\nreturn {sync,showBooking,isWorking:()=>working};');
+  const run=new (Object.getPrototypeOf(async function(){}).constructor)('ApiSession','ReviewComparison','translator','errorKey','applyLanguage','document','window','fetch','location','history','innerWidth','innerHeight','matchMedia','setInterval','clearInterval','layoutAreas','layoutPosition','renderOfficeLayout','createCalendarUI','createEquipmentFeedbackUI','renderSuggestionBoard','suggestionText','createInsightsUI','createReplayUI','MarkdownIt',source+'\nreturn {sync,showBooking,isWorking:()=>working};');
   const location = new URL(initialUrl??(role==='admin'?'/admin?lang=en':'/office.html?lang=en'),'http://demo.test');
   const history = { pushState(_state,_title,url){location.href=url;}, replaceState(_state,_title,url){location.href=url;} };
   const controller=await run(ApiSession,ReviewComparison,translator,errorKey,value=>{document.documentElement.lang=value;},document,uiWindow,request,
-    location,history,1280,720,()=>({matches:true}),()=>1,()=>{},layoutAreas,layoutPosition,renderOfficeLayout,createCalendarUI,createEquipmentFeedbackUI,renderSuggestionBoard,suggestionText,createInsightsUI,createReplayUI);
+    location,history,1280,720,()=>({matches:true}),()=>1,()=>{},layoutAreas,layoutPosition,renderOfficeLayout,createCalendarUI,createEquipmentFeedbackUI,renderSuggestionBoard,suggestionText,createInsightsUI,createReplayUI,MarkdownIt);
   async function fire(element,type,event={}){
     for(const listener of element.events[type]??[])await listener({preventDefault(){},...event});
     for(let i=0;controller.isWorking();i++){if(i>1000)throw new Error('UI remained busy');await new Promise(resolve=>setImmediate(resolve));}
@@ -2172,7 +2173,10 @@ test('设备UI：自动展示真实来源、分页和原文，Key与发送确认
   assert.match(ui.get('adminPage').textContent,/1 \/ 2/);await ui.tab('adminNext');assert.match(ui.get('adminPage').textContent,/2 \/ 2/);
   await ui.improvementDetail('data-equipment-source');assert.match(ui.get('detailText').textContent,/Original supplied|Logical record/);
   await ui.analyzeEquipment();assert.match(ui.get('notice').textContent,/confirm sending company comments/);
-  ui.get('equipmentConsent').checked=true;await ui.analyzeEquipment();assert.match(ui.get('adminResults').innerHTML,/Connection or operation/,ui.get('notice').textContent);
+  assert.equal(ui.get('equipmentAnalyze').disabled,true);
+  ui.get('equipmentConsent').checked=true;await ui.change('equipmentConsent','on');
+  assert.equal(ui.get('equipmentAnalyze').disabled,false);
+  await ui.analyzeEquipment();assert.match(ui.get('adminResults').innerHTML,/Connection or operation/,ui.get('notice').textContent);
   await ui.improvementDetail('data-equipment-evidence');assert.match(ui.get('detailText').textContent,/disconnected|resolution status/);
   await ui.language('ja');assert.equal(ui.get('detailDialog').open,false);assert.match(ui.get('adminResults').innerHTML,/言語を変更/);
   await ui.tab('clearKey');assert.equal(ui.get('equipmentConsent').checked,false);assert.equal(ui.get('adminTrace').disabled,true);assert.equal(ui.get('detailText').textContent,'');
@@ -2183,7 +2187,7 @@ test('设备UI：日期变化清除旧报告与证据，重配Key可再分析，
   await ui.adminSection('equipment');ui.get('equipmentConsent').checked=true;await ui.analyzeEquipment();assert.match(ui.get('adminResults').innerHTML,/Connection or operation/,ui.get('notice').textContent);await ui.improvementDetail('data-equipment-evidence');
   await ui.change('equipmentStart','2026-01-19');assert.equal(ui.get('detailDialog').open,false);assert.equal(ui.get('equipmentConsent').checked,false);assert.equal(ui.get('adminTrace').disabled,true);
   assert.doesNotMatch(ui.get('adminResults').innerHTML,/disconnected/);ui.get('equipmentConsent').checked=true;await ui.analyzeEquipment();assert.match(ui.get('adminResults').innerHTML,/No inspection candidate/);
-  const missing=await employeeUi({role:'admin'});await missing.adminSection('equipment');assert.match(missing.get('adminResults').innerHTML,/unavailable/);assert.equal(missing.get('equipmentAnalyze').disabled,true);
+  const missing=await employeeUi({role:'admin'});await missing.adminSection('equipment');assert.match(missing.get('adminResults').innerHTML,/unavailable/);assert.equal(missing.get('equipmentRunStatus').textContent,'');assert.equal(missing.get('equipmentAnalyze').disabled,true);
 });
 test('设备UI中断：清除Key后的迟到错误不覆盖提示，重新配置可重新分析',async()=>{
   let ready;const entered=new Promise(resolve=>{ready=resolve;});let once=true;
@@ -2828,7 +2832,7 @@ test('建议目录：三条均可发现，点击G直接切换建议与证据，�
   assert.match(ui.get('adminResults').innerHTML,/Shown \/ total 3 \/ 3/);
   await ui.selectSuggestion(2);assert.equal(ui.get('adminPage').textContent,'3 / 3');
   assert.match(ui.get('adminResults').innerHTML,/Recommended action/);assert.match(ui.get('adminResults').innerHTML,/Supporting evidence/);assert.match(ui.get('adminResults').innerHTML,/What this does not establish/);
-  await ui.improvementDetail('data-equipment-detail');assert.match(ui.get('detailText').textContent,/check the referenced device/);assert.match(ui.get('detailText').textContent,/Inspect the reported connection/);
+  await ui.improvementDetail('data-equipment-detail');assert.match(ui.get('detailText').textContent,/Check connectors and cables/);assert.match(ui.get('detailText').textContent,/Inspect the reported connection/);
   ui.get('detailDialog').close();await ui.improvementDetail('data-equipment-evidence');assert.match(ui.get('detailText').textContent,/Original supplied comment/);assert.match(ui.get('detailText').textContent,/disconnected/);
   assert.equal(runs(),1);assert.deepEqual(await ui.state(),before);
 });
@@ -3903,4 +3907,20 @@ test('飛ばす未予約の提案と別の予約を時刻順に表示し、同�
   assert.equal(ui.get('skipStartDialog').open,false);
   await ui.tab('skipStartConfirm');
   assert.equal((await ui.state()).clock.time,before.clock.time);
+});
+
+test('管理者 AI の長文は安全な Markdown を連続表示し、MCPの引数と原文を分離する',async()=>{
+  const ui=await employeeUi({role:'admin',answerer:async()=>({
+    answer:'### 明細\n\n- **E-027**\n  - `test`\n\n<img src=x onerror=alert(1)>\n\n![x](https://example.org/x)\n\n'+'long\n\n'.repeat(200)+'END',
+    trace:[{name:'query_reservations',arguments:{space_id:'east-seat-027'},result:'<script>bad()</script>'}]
+  })});
+  await ui.adminSection('ai');await ui.ask('What is booked?');
+  const html=ui.get('adminResults').innerHTML;
+  assert.match(html,/<h3>明細<\/h3>/);assert.match(html,/<strong>E-027<\/strong>/);
+  assert.match(html,/<code>test<\/code>/);
+  assert.doesNotMatch(html,/<img|<script/);assert.match(html,/END/);
+  await ui.tab('adminTrace');
+  const calls=ui.get('callsContent').innerHTML;
+  assert.match(calls,/query_reservations.*east-seat-027.*<details>/s);
+  assert.doesNotMatch(calls,/<script>/);
 });

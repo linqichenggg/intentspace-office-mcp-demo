@@ -194,6 +194,10 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
   const ownMeetings = () => records.filter(r=>r.assigned_to==='A'&&!r.deleted);
   const isCurrent = record => !record.deleted&&!record.replaced_by&&['reserved','in_progress'].includes(record.status)
     &&(record.status==='in_progress'||record.date+' '+record.time>=referenceDate()+' '+(referenceDate()===demoClock.date?demoClock.time:'09:00'));
+  // Derived only at read time. The simulation can no longer start a skipped booking.
+  const missed = r => r.status==='reserved' && r.source!=='attendance' && !r.deleted && !r.replaced_by && !isCurrent(r);
+  const adminStatus = r => r.deleted?'deleted':r.missed?'unused':r.source==='attendance'&&r.status==='reserved'?'attending':r.status;
+  const withUsage = r => missed(r) ? {...r,missed:true} : r;
   function replacementFor(record){
     if(record.replaced_by)return record.replaced_by;
     // Older local records have no lineage. An exact later active equivalent is
@@ -218,7 +222,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     return !original||original.deleted||!['reserved','in_progress'].includes(original.status)
       ||original.date!==record.date||original.time!==record.time||original.end_time!==record.end_time||original.space_id!==record.space_id;
   };
-  const snapshot = () => {
+  const snapshot = ({usage=false}={}) => {
     const own=records.filter(r=>r.assigned_to==='A'&&!(r.deleted&&r.bulk_cleared)).map(r=>({...r,replacement_id:replacementFor(r),
       ...(r.organizer_reservation_id&&r.status==='reserved'?{attendance_source_changed:linkedMeetingChanged(r)}:{})}));
     const history=records.filter(record=>record.source==='demo_history'),dates=history.map(record=>record.date).sort();
@@ -227,7 +231,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
       current_meetings:own.filter(isCurrent),meeting_history:own.filter(r=>!isCurrent(r)),calendar_revision:employeeCalendar.snapshot().revision,google_calendar_revision:googleCalendarRevision,
       calendar_day_versions:calendarDayVersions(employeeCalendar.snapshot().events),
       purged_ids:[...purgedIds],demo_history_initialized:historyInitialized,demo_history:history.length?{start_date:dates[0],end_date:dates.at(-1),count:history.length,deleted_count:history.filter(record=>record.deleted).length,label:'[DEMO-HISTORY]'}:null,
-      reservations:reservations(),events:events.slice(-100),simulation:true,admin_crud:true});
+      reservations:usage?reservations().map(withUsage):reservations(),events:events.slice(-100),simulation:true,admin_crud:true});
   };
   function initializeDemoHistory(){
     if(historyInitialized)return false;
@@ -472,21 +476,20 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
   }
   function queryReservations(input={}){
     const schema=z.object({start_date:dateSchema.optional(),end_date:dateSchema.optional(),space_id:z.string().max(100).optional(),
-      state:z.enum(['all','not_deleted','reserved','attending','in_progress','completed','cancelled','deleted']).default('all'),query:z.string().max(160).default(''),
+      state:z.enum(['all','not_deleted','reserved','unused','attending','in_progress','completed','cancelled','deleted']).default('all'),query:z.string().max(160).default(''),
       offset:z.coerce.number().int().min(0).max(100000).default(0),limit:z.coerce.number().int().min(1).max(200).default(200)}).strict();
     const parsed=schema.safeParse(input);if(!parsed.success)throw new HttpError(400,'invalid_admin_query');
     const args=parsed.data,start=args.start_date??'0000-01-01',end=args.end_date??'9999-12-31';
     if(start>end)throw new HttpError(400,'invalid_window');
     if(args.space_id&&!rooms.some(r=>r.id===args.space_id))throw new HttpError(400,'invalid_room');
     const q=args.query.toLocaleLowerCase();
-    const rows=[...reservations(),...records.filter(r=>r.source==='attendance')].filter(r=>r.date>=start&&r.date<=end
-      &&(args.state==='all'||(args.state==='not_deleted'?!r.deleted:args.state==='deleted'?r.deleted:!r.deleted&&(args.state==='attending'&&r.source==='attendance'&&r.status==='reserved'
-        ||r.status===args.state&&(args.state!=='reserved'||r.source!=='attendance'))))
+    const rows=[...reservations(),...records.filter(r=>r.source==='attendance')].map(withUsage).filter(r=>r.date>=start&&r.date<=end
+      &&(args.state==='all'||(args.state==='not_deleted'?!r.deleted:adminStatus(r)===args.state))
       &&(!args.space_id||r.space_id===args.space_id)
       &&(!q||[r.title,r.name,r.booked_by].some(value=>value.toLocaleLowerCase().includes(q))))
       .sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time)||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
     return structuredClone({items:rows.slice(args.offset,args.offset+args.limit),total:rows.length,revision,simulation:true,
-      counts:{total:rows.length,attendance:rows.filter(r=>!r.deleted&&r.source==='attendance').length,deleted:rows.filter(r=>r.deleted).length,reserved:rows.filter(r=>!r.deleted&&r.status==='reserved'&&r.source!=='attendance').length,in_progress:rows.filter(r=>!r.deleted&&r.status==='in_progress').length,
+      counts:{total:rows.length,attendance:rows.filter(r=>!r.deleted&&r.source==='attendance').length,deleted:rows.filter(r=>r.deleted).length,unused:rows.filter(r=>r.missed).length,reserved:rows.filter(r=>adminStatus(r)==='reserved').length,in_progress:rows.filter(r=>!r.deleted&&r.status==='in_progress').length,
         completed:rows.filter(r=>!r.deleted&&r.status==='completed').length,cancelled:rows.filter(r=>!r.deleted&&r.status==='cancelled').length}});
   }
   const allAdminRecords=()=>[...reservations(),...records.filter(r=>r.source==='attendance')];

@@ -34,6 +34,7 @@ export function renderReplayMap(mode, summary, day, minute, t, locale) {
   const pins = [], classes = {};
   if (mode === 'trend') {
     for (const room of summary?.trend?.rooms ?? []) {
+      if(!room.small_percent)continue; // Zero values stay in the list, clear of adjacent labels.
       const kind = room.small_percent >= 60 ? 'new' : 'persisting';
       pins.push({ room_id: room.room_id, kind, label: fill(t('replayTrendPin'), { percent: Math.round(room.small_percent) }) });
       classes[room.room_id] = 'insightFlag-' + kind;
@@ -87,10 +88,12 @@ export function renderReplayShell(summary, date, minute, mode, t, locale) {
   const options = summary.days.map(d => '<option value="' + esc(d.date) + '"' + (d.date === date ? ' selected' : '') + '>'
     + esc(dayLabel(d.date, d.weekday, locale) + ' ' + fill(t('replayDayOption'), { used: d.used }) + (d.date === summary.busiest ? ' ★' : '')) + '</option>').join('');
   return '<div class="replayBoard">'
-    + '<div class="replayControls"><label class="replayDateLabel"><span>' + esc(t('replayDate')) + '</span><select id="replayDate" data-replay-date="1">' + options + '</select></label>'
+    + '<div class="replayControls">'+(mode==='trend'
+      ? '<span class="trendPeriod">'+esc(summary.coverage.start+' → '+summary.coverage.end)+'</span>'
+      : '<label class="replayDateLabel"><span>' + esc(t('replayDate')) + '</span><select id="replayDate" data-replay-date="1">' + options + '</select></label>'
     + '<button type="button" id="replayPlay" class="primary" data-replay-play="1">' + esc(t('replayPlay')) + '</button>'
     + '<label class="replayTimeLabel"><span>' + esc(t('replayTime')) + ' <output id="replayClock">' + clockText(minute) + '</output></span>'
-    + '<input id="replayTime" data-replay-time="1" type="range" min="' + REPLAY_START + '" max="' + REPLAY_END + '" step="' + REPLAY_STEP + '" value="' + minute + '"' + (mode === 'trend' ? ' disabled' : '') + '></label>'
+    + '<input id="replayTime" data-replay-time="1" type="range" min="' + REPLAY_START + '" max="' + REPLAY_END + '" step="' + REPLAY_STEP + '" value="' + minute + '"' + '></label>')
     + '<div class="replayModes" role="group"><button type="button" data-replay-mode="day" aria-pressed="' + (mode === 'day') + '">' + esc(t('replayModeDay')) + '</button>'
     + '<button type="button" data-replay-mode="trend" aria-pressed="' + (mode === 'trend') + '">' + esc(t('replayModeTrend')) + '</button></div></div>'
     + '<div class="insightStage replayStage"><div class="insightMapPane" id="replayMap"></div><div class="insightSide" id="replaySide"></div></div></div>';

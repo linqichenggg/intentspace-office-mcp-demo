@@ -154,7 +154,7 @@ export function runTool(name, args, db) {
     result = { total_records: rows.length, total_spaces: groups.length, metric_definition: '事前キャンセルを除く未利用 = is_reserved=true かつ is_used!=true。レコード件数の集計であり、時間ベースの稼働率ではありません。', items: groups.map(({records, ...group}) => group).sort((a,b) => b.unused_not_precancelled - a.unused_not_precancelled || a.space_id.localeCompare(b.space_id)).slice(0,args.limit) };
     if (db.scope==='current_workspace') {
       result.reservation_counts=reservationCounts(rows);
-      result.metric_definition='現在の模擬予約。未利用はis_reserved=trueかつis_used=falseの確定記録のみ。未開始・実施中は未確定。参加・削除記録は含めません。';
+      result.metric_definition='現在の模擬予約。未利用はis_reserved=trueかつis_used=falseの確定記録のみ。開始期限超過・未開始は未利用。開始期限前・実施中は未確定。参加・削除記録は含めません。';
     }
   } else if (name === 'detect_unused_reservations') {
     result = detectUnusedReservations(selectedRows(db, args), args, db);

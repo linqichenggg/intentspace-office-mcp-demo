@@ -23,9 +23,9 @@ export const messages = {
 
     adminReady:"現在の模擬データを表示しています。条件の変更で自動更新します。",dataLoaded:"現在のワークスペースのデータを更新しました。",
     autoFilters:"条件の変更で自動更新",
-    pendingCount:"未開始・取消等",
+    pendingCount:"未確定・取消等",
     currentAiNote:"現在の模擬オフィスの予約をMCPで照会します。削除・参加記録を除外。予約の変更は行いません。",
-    currentDataNote:"現在の模擬オフィスの予約データ。削除・参加記録を除外します。空欄の日付は全期間。未開始の会議の利用状況は未確定です。",
+    currentDataNote:"現在の模擬オフィスの予約データ。削除・参加記録を除外します。空欄の日付は全期間。模擬時刻が開始時刻を過ぎても開始されなかった予約は未利用、開始前・利用中は未確定です。",
     snapshotNote:"現在の状態の写しです。MCP呼出履歴ではありません。",
     workspaceDetails:"ワークスペースの詳細",
     attendanceCount:"参加記録（予約を除く）",
@@ -112,7 +112,6 @@ export const messages = {
     seed:'既存模擬予約',needsReview:'解釈を確認してください。',unknownFeature:'対応情報なし',analysisDone:'計画を整理しました。各提案を確認してください。',
     footer:'企業API・実定位は未接続 / 開始・終了は明示的な模擬イベント',currentDate:'基準日',status:'状況',
     comparison:'前回との比較',baseline:'比較基準を作成',compared:'同じ条件の前回結果と比較',incomparable:'条件が違うため比較しません',new:'新規',ongoing:'継続',no_longer_matches:'条件未達',uncertain:'判断保留',unchanged:'変化なし',
-    reviewDemo:'変化を試す',demoNext:'次の架空バッチ',demoReset:'最初から',demoDesc:'独立した4段階の架空データをMCPで照会します。通常の検索条件は変更しません。',
     sample:'入力例',traceNote:'MCPの返却値は元の形式です。画面の表示言語を切り替えても、原データは翻訳・変更しません。'
   },
   en: {
@@ -139,9 +138,9 @@ export const messages = {
 
     adminReady:"Showing the current fictional workspace. Filters apply automatically.",dataLoaded:"Current workspace data updated.",
     autoFilters:"Filters apply automatically",
-    pendingCount:"Not started, cancelled, etc.",
+    pendingCount:"Pending or cancelled",
     currentAiNote:"Queries bookings in the current fictional workspace through MCP. Deleted records and attendance are excluded. No booking changes.",
-    currentDataNote:"Bookings in the current fictional workspace. Deleted records and attendance are excluded. Empty dates mean all dates. Use of meetings not yet started is unknown.",
+    currentDataNote:"Bookings in the current fictional workspace. Deleted records and attendance are excluded. Empty dates mean all dates. Bookings skipped by the simulation clock count as unused. Upcoming and active bookings are pending.",
     snapshotNote:"Current state snapshot; this is not an MCP call trace.",
     workspaceDetails:"Workspace details",
     attendanceCount:"Attendance (not bookings)",
@@ -199,7 +198,7 @@ export const messages = {
     monitor:'Monitor',whiteboard:'Whiteboard',quiet:'Quiet space',video:'Video conferencing',projector:'Projector',window:'Window seat',missing_duration:'Specify the duration.',missing_people:'Specify the total number of participants.',missing_window:'Specify an exact start or an earliest start and finish-by time.',
     input_length:'Enter a plan of 1–4,000 characters.',language_only:'Please use Japanese or English.',too_many_items:'Use at most 12 activities per plan.',invalid_plan:'The parsed plan is invalid. Try shorter wording.',date_range:'Choose today through 30 days ahead.',invalid_window:'The time window must end after it starts.',hours:'Office hours are 09:00–18:00.',plan_expired:'This suggestion expired. Organise your day again.',confirmation_required:'Confirm the booking details first.',invalid_proposal:'This suggestion is invalid. Search again.',cancelled_replan:'This booking was cancelled. Search for a new suggestion.',changed_selection:'The confirmed room cannot be changed here.',workspace_limit:"Up to 200 active plans. Completed, cancelled and deleted history do not count. The separate storage-size limit still applies.",personal_conflict:'This overlaps another meeting for employee A. Search again.',state_changed:'Bookings changed. Search again.',room_conflict:'The room is no longer available. Search again.',meeting_missing:'Meeting not found.',invalid_transition:'This action is not available in the current state.',already_in_meeting:'Another meeting is in progress. End it first.',invalid_end:'Check the end time.',invalid_action:'Invalid action.',invalid_mode:'Check the parsing mode.',invalid_model:'Check the model name.',model_output:'GPT output could not be validated. No new booking was made. Review your plan and retry.',genericError:'The operation failed. Check your connection and settings, then retry.',keyRequired:'Enter your Key in API settings.',busy:'Working…',refresh:'Refresh',
     live:'Live simulation',summary:'Bookings & use',spaces:'Spaces',reservations:'Booking records',review:'Unused bookings',ai:'Ask AI',liveDesc:'Same state as the employee view. Syncs every 5 seconds while visible.',historyDesc:'Fixed fictional sample from February 2026. Separate from today’s simulated bookings.',total:'Total bookings',active:'In progress',endedCount:'Completed',cancelledCount:'Cancelled',room:'Space',state:'State',startAt:'Start',endAt:'End',query:'Run query',search:'Search by name',startDate:'From',endDate:'To',minimum:'Minimum bookings',unusedMin:'Minimum unused',percent:'Minimum unused (%)',raw:'Actual MCP calls',noRows:'No records.',used:'Used',unused:'Unused',eligible:'Eligible',reviewCount:'Review candidates',reviewLabel:'Review candidate',below_threshold:'Below threshold',insufficient_data:'Insufficient sample',unknown:'Unknown',runReview:'Check with rules',evidence:'Source evidence',adminAi:'Ask about the data',askHint:"Summarise bookings by meeting room in the current office.",send:'Send question',aiNote:'Queries fictional historical data. Today’s simulated bookings are not included in this AI query.',aiEmpty:'Your answer and evidence will appear here.',answer:'Answer',page:'Page',showEvents:'Event log',event:'Event',at:'Received at',setup:'Open connection settings',reload:'Reload',focus:'Focus work',unavailable:'Unavailable',meeting:'Meeting',no_slot_help:'Check capacity, equipment, time window and other commitments.',seed:'Seeded booking',needsReview:'Review this interpretation.',unknownFeature:'No supporting data',analysisDone:'Your plan is ready for review.',footer:'No enterprise API or real positioning / Start and end are explicit simulated events',currentDate:'Reference date',status:'Status',
-    comparison:'Compare with previous',baseline:'Comparison baseline created',compared:'Compared with the same previous conditions',incomparable:'Different conditions; no comparison',new:'New',ongoing:'Ongoing',no_longer_matches:'Below threshold now',uncertain:'Uncertain',unchanged:'Unchanged',reviewDemo:'Try a change',demoNext:'Next fictional batch',demoReset:'Restart',demoDesc:'Queries four isolated fictional batches through MCP without changing normal query conditions.',sample:'Example',traceNote:'MCP responses retain their original format. Switching the interface language does not translate or modify source data.'
+    comparison:'Compare with previous',baseline:'Comparison baseline created',compared:'Compared with the same previous conditions',incomparable:'Different conditions; no comparison',new:'New',ongoing:'Ongoing',no_longer_matches:'Below threshold now',uncertain:'Uncertain',unchanged:'Unchanged',sample:'Example',traceNote:'MCP responses retain their original format. Switching the interface language does not translate or modify source data.'
   }
 };
 
@@ -615,6 +614,10 @@ const improvementUnifiedMessages={
   suggestionOriginalLanguage:['言語を変更しました。AIの説明は分析時の言語です。','Language changed. AI explanations retain the analysis language.'],
   suggestionList:['提案一覧','Suggestions'],suggestionAction:['おすすめの対応','Recommended action'],suggestionBasis:['判断の根拠','Supporting evidence'],suggestionLimits:['判断できないこと','What this does not establish'],
   suggestionDetails:['この提案の詳細','Full suggestion'],suggestionOverview:['全提案の概要','All suggestions'],suggestionFilter:['結果の絞り込み','Filter results'],suggestionShowAll:['すべて表示','Show all'],suggestionShowing:['表示中 / 全提案','Shown / total'],suggestionHidden:['非表示','Hidden'],
+  suggestionRoomOptions:['代替候補ごとの空き件数（重複あり）','Available slots per alternative (may overlap)'],
+  suggestionPotential:['元の部屋を空けられる時間の上限（試算）','Potential time freed in this room (upper bound)'],
+  potentialMinutes:['分','min'],
+  combinedChecks:['優先確認（配分と設備を別々に点検）','Check first (review allocation and equipment separately)'],
   suggestionCapacity:['定員（人）','Capacity (people)'],suggestionPlanned:['予定人数（人）','Planned people'],suggestionCount:['少人数 / 対象予約','Small-party / eligible bookings'],suggestionAlternatives:['適合小会議室に空き / 少人数','Smaller room free / small-party'],
   suggestionAllocationLimits:['模擬予約とデモ設備条件です。実際の出席人数や増設の必要性は判断できません。予約は変更しません。','Simulated bookings and demo equipment settings. Actual attendance and construction needs are unknown. No booking is changed.'],
   suggestionStep_guide_smaller_rooms:['根拠にある条件適合の小会議室へ案内できるか確認してください。','Check whether these meetings can use the compatible smaller rooms shown in the evidence.'],
@@ -650,8 +653,8 @@ const equipmentMessages={
   equipmentPreviewHint:['期間を選んで提供コメントを表示できます。API設定は不要です。','Choose dates to view supplied comments. No API key is needed.'],equipmentEvidence:['原文・日付・参照元を確認','Check original, date and source'],
   equipmentNone:['この期間のコメントから点検候補は提示されませんでした。設備に問題がないことは保証しません。','No inspection candidate was proposed from these comments. This does not prove that equipment is fault-free.'],
   equipmentIssue_connection:['接続・動作の点検候補','Connection or operation inspection'],equipmentIssue_position:['設置位置の確認候補','Installation position review'],equipmentIssue_cleanliness:['設備の清掃・外観の確認候補','Equipment cleanliness review'],equipmentIssue_equipment_other:['設備に関する確認候補','Equipment review'],
-  equipmentAdvice_connection:['管理者が該当機器・接続状況と現在の状態を確認してください。','Have an administrator check the referenced device, connections and current condition.'],
-  equipmentAdvice_position:['記録された設置位置の意見を確認してください。','Review the recorded installation-position feedback.'],equipmentAdvice_cleanliness:['記録された設備の外観・清掃状態を確認してください。','Check equipment appearance and cleanliness described in the comment.'],equipmentAdvice_equipment_other:['該当コメントと現物の状態を確認してください。購入や予約変更は行いません。','Review the comment and current device condition. No purchases or booking changes are made.'],
+  equipmentAdvice_connection:['端子とケーブルの緩みを確認し、接続テストで症状が再現するか記録してください。','Check connectors and cables for looseness. Test the connection and record whether the issue recurs.'],
+  equipmentAdvice_position:['指摘のあった席から機器の見え方や使いやすさを確認し、配置調整を検討してください。','Check visibility and access from the seat mentioned in the feedback before adjusting placement.'],equipmentAdvice_cleanliness:['記録された設備の外観・清掃状態を確認してください。','Check equipment appearance and cleanliness described in the comment.'],equipmentAdvice_equipment_other:['該当コメントと現物の状態を確認してください。購入や予約変更は行いません。','Review the comment and current device condition. No purchases or booking changes are made.'],
   equipment_unavailable:['企業コメントの原本がこの環境にありません。架空コメントでは代替しません。','Original company comments are unavailable in this environment. Fictional comments are not substituted.'],equipment_read_error:['企業コメントの読み込みに失敗しました。CSVの配置と形式を確認してください。','Company comments could not be loaded. Check CSV location and format.'],
   equipment_period:['コメントの提供期間内で有効な開始日・終了日を選んでください。','Choose valid dates within the supplied comment period.'],equipment_consent:['期間・モデルを確認し、企業コメントの送信確認にチェックしてください。','Check dates and model, and confirm sending company comments.'],equipment_changed:['元データが更新されました。「更新」で読み直してから分析してください。','Source data changed. Refresh before analyzing again.'],equipment_narrow_period:['コメントが200件を超えています。期間を短くしてください。','More than 200 comments. Choose a shorter period.'],equipment_tools:['設備コメント用MCPの準備に失敗しました。','Equipment feedback MCP could not be prepared.']
 };

@@ -88,6 +88,8 @@ test('再生画面：使用中の部屋に人数/定員、少人数は黄色、�
   assert.match(svg, /予約のみ/); assert.match(svg, /replayNoShow/);
   svg = renderReplayMap('trend', summary, day, 600, t, 'ja');
   assert.match(svg, /少人数 100%/);
+  assert.doesNotMatch(svg, /少人数 0%/);
+  assert.doesNotMatch(renderReplayShell(summary,'2026-02-25',615,'trend',t,'ja'),/replayTime|replayPlay|replayDate/);
   const side = renderReplaySide('day', summary, day, 10 * 60 + 15, t, 'ja');
   assert.match(side, /2026-02-25（水） 10:15/); assert.match(side, /少人数/); assert.match(side, /Multi Booth 使用中 1/);
   const shell = renderReplayShell(summary, '2026-02-25', 615, 'day', t, 'ja');

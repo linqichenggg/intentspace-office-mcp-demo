@@ -36,7 +36,9 @@ function visitorCalendar(workspace){
     status:()=>({connected:false,configured:false,reauthorize:false,sample:true})};
 }
 
-function visitorReports(){
+// Immutable fixtures only. Session state, calendar and bookings stay in their own stores.
+export function sampleReports(){
+  if(reports)return reports;
   const spaceRows=['B','D','E'].map(id=>({organization_id:'demo',space_id:id,space_name:'会議室'+id}));
   const samples=[
     ['B',4,'モニターの接続が何度か切れました。'],['D',8,'静かで打ち合わせやすいです。'],
@@ -46,8 +48,12 @@ function visitorReports(){
   const satisfactionRows=samples.map(([space_id,score,comment],i)=>({space_id,score,comment,
     satisfaction_id:'demo-'+i,organization_id:'demo',satisfaction_setting_id:'demo',
     answered_date_jst:'2026-10-'+[16,19,19,20,21,22][i]}));
-  const airconRows=satisfactionRows.map((r,i)=>({'場所':'会議室'+r.space_id,'投稿時間':r.answered_date_jst+' 10:00','状態':i%2?'ちょっと寒い':'ちょっと暑い'}));
+  const airconRows=satisfactionRows.map((r,i)=>({'場所':'会議室'+r.space_id,'投稿時間':r.answered_date_jst+' 10:00','状態':r.space_id==='B'||r.space_id==='E'&&i%2?'ちょっと寒い':'ちょっと暑い'}));
   const comfortSummary={...summarizeEnterpriseComfort({airconRows,spaceRows,satisfactionRows}),source:'synthetic'};
+  for(const item of comfortSummary.items){
+    item.sample_comments=satisfactionRows.filter(r=>'会議室'+r.space_id===item.location)
+      .map(({answered_date_jst:date,score,comment})=>({date,score,comment}));
+  }
   const equipmentData=createEquipmentFeedback({spaceRows,satisfactionRows,sources:{simulation:true}});
   equipmentData.source='synthetic';
   for(const row of equipmentData.records)row.source.file='demo-feedback';
@@ -59,7 +65,8 @@ function visitorReports(){
   const replay=createRealReplay(rows);
   const replayData={day:replay.day,summary:()=>({...replay.summary(),source:'synthetic',local_only:false,
     limitations:['Simulated meetings only. Headcounts are planned. Equipment not checked for alternatives.']})};
-  return {comfortSummary,equipmentData,replayData};
+  reports={comfortSummary,equipmentData,replayData};
+  return reports;
 }
 let reports;
 // One optimistic transaction covers both the office and door replay. A reset
@@ -92,11 +99,10 @@ export async function visitorRequest(request,storage,now=()=>new Date()) {
   }else{
     if(path.includes('/google/')||path.endsWith('/proactive/calendar')||path.endsWith('/workspace/reset'))
       throw new HttpError(404,'invalid_action');
-    reports??=visitorReports();
     response=await handleStoredOfficeRequest(request,{
       load:()=>({version,state}),
       commit:(_,next)=>{state=next;changed=true;return true;}
-    },{now,storedProactive:true,visitorCalendar,...reports});
+    },{now,storedProactive:true,visitorCalendar,...sampleReports()});
   }
   if(response.ok && (changed?!storage.commit(version,{...state,visitor_day:today}):(storage.load()?.version??0)!==version))throw new HttpError(409,'state_changed');
   response.headers.set('X-Visitor-Round',state.instance_id);

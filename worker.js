@@ -4,7 +4,7 @@ import categories from './demo-data/reservations_classified_mapping.csv';
 import { createDataset } from './queries.js';
 import { handleCloudRequest, withCloudDemoAi } from './cloud-api.js';
 import { createDemoAiLedger, demoAiTokensUsed } from './llm.js';
-import { isVisitor, visitorRequest } from './visitor.js';
+import { isVisitor, visitorRequest, sampleReports } from './visitor.js';
 import { DurableObject } from 'cloudflare:workers';
 import { handleStoredOfficeRequest } from './office-service.js';
 import { errorResponse } from './http-utils.js';
@@ -41,7 +41,7 @@ export class OfficeWorkspace extends DurableObject {
         return true;
       })};
       const response=isVisitor(request)?await visitorRequest(authorized,storage):await handleStoredOfficeRequest(authorized,storage,{
-        withDemoHistory:true,proactiveGoogle:google,storedProactive:true
+        ...sampleReports(),withDemoHistory:true,proactiveGoogle:google,storedProactive:true
       });
       const tokens=demoAiTokensUsed(authorized);
       if(response.ok&&tokens!==undefined)response.headers.set('X-IntentSpace-Demo-Tokens',String(tokens));

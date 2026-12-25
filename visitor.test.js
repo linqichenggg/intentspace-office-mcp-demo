@@ -93,6 +93,10 @@ test('Visitor reports are synthetic and structured actions work without a model'
   const api=guest();
   await api('workspace');
   for(const path of ['comfort','replay','equipment/status'])assert.equal((await api(path)).source,'synthetic');
+  const comfort=await api('comfort');
+  assert.deepEqual(comfort.items.map(x=>[x.location,x.hot_reports,x.cold_reports,x.sample_comments.length]),
+    [['会議室B',0,2,2],['会議室D',2,0,2],['会議室E',1,1,2]]);
+  assert.match(comfort.items[0].sample_comments[1].comment,/HDMI/);
   for(const path of ['proactive/google/connect','proactive/google/disconnect','workspace/reset'])await assert.rejects(api(path,{}),{status:404});
   for(const kind of ['desk','meeting']){
     const result=await api('day-plan',{mode:'preset',kind,duration:30,people:3});
