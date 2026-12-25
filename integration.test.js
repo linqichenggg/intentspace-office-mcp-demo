@@ -808,17 +808,25 @@ test('改善GPT：応答待機中の状態更新を検出し、古い提案を�
   await waiting;await storedCall(storage,'workspace/reset',{confirmed:true});const reset=storage.load();release();
   await assert.rejects(result,error=>error.status===409);assert.deepEqual(storage.load(),reset);
 });
-test('改善Agent保存統合：実MCPの複数照会と引用を検証し、調査・Keyは保存しない',async()=>{
+for(const metered of [false,true])test('改善Agent保存統合：実MCPの複数照会と引用を検証し、調査・Keyは保存しない / '+(metered?'Demo AI':'personal'),async()=>{
+  let holds=0;
+  const env={OFFICE_DEMO_OPENAI_API_KEY:fakeKey,DEMO_AI_QUOTA:{getByName:()=>({reserve:async()=>{holds++;return true;},settle:async()=>{}})}};
+
   const storage=await roomFitWorkspace(),workspace=await storedCall(storage,'workspace'),before=storage.load();let requests=0;
   const improvementAgent=(client,key,input,options)=>runOfficeImprovementAgent(client,key,input,{...options,fetchImpl:async(_url,request)=>{
     requests++;const body=JSON.parse(request.body),outputs=body.input.filter(item=>item.type==='function_call_output').map(item=>JSON.parse(item.output));
+    if(metered)assert.equal(body.model,DEMO_AI_MODEL);
     const analysis=outputs.find(output=>output.result?.rule)?.result;
     if(!analysis)return Response.json({output:[{type:'function_call',name:'analyze_room_fit',arguments:JSON.stringify({start_date:input.start_date,end_date:input.end_date}),call_id:'analyze'}]});
     if(outputs.length===1)return Response.json({output:[{type:'function_call',name:'get_evidence',arguments:JSON.stringify({reservation_id:analysis.items[0].evidence[0].reservation_id}),call_id:'verify'}]});
     return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({summary:'Synthetic evidence checked.',items:analysis.items.map(item=>({finding_id:item.finding_id,action:item.action,evidence_ids:[item.evidence[0].reservation_id],note:'Review smaller compatible rooms.'}))})}]}]});
   }});
   const body={start_date:'2026-10-20',end_date:'2026-10-20',revision:workspace.revision,instance_id:workspace.instance_id,locale:'en',model:'gpt-4.1-mini'};
-  const report=await storedCall(storage,'improvements',body,{improvementAgent});assert.equal(requests,3);assert.equal(report.trace.length,2);assert.equal(report.draft.items.length,1);
+  const request=new Request('https://demo.test/api/office/improvements',{method:'POST',body:JSON.stringify(body),
+    headers:{'Content-Type':'application/json',Origin:'https://demo.test',...(metered?{'X-IntentSpace-Key-Source':'demo'}:{Authorization:'Bearer '+fakeKey})}});
+  const report=await (await handleStoredOfficeRequest(await withCloudDemoAi(request,env),storage,{now:cloudNow,improvementAgent})).json();
+  assert.equal(holds,metered?3:0);
+  assert.equal(requests,3);assert.equal(report.trace.length,2);assert.equal(report.draft.items.length,1);
   assert.deepEqual(storage.load(),before);assert.doesNotMatch(JSON.stringify(report),/Private title|Private person|test_key/);
   await assert.rejects(storedCall(storage,'improvements',body,{improvementAgent:async()=>{throw new DOMException('Too slow','TimeoutError');}}),error=>error.status===504&&error.message==='agent_timeout');
   assert.deepEqual(storage.load(),before);

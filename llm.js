@@ -221,7 +221,9 @@ export async function parseDayPlanWithGpt(apiKey, {message,model,today,locale='j
 
 export async function runOfficeImprovementAgent(client,apiKey, {start_date,end_date,model,locale='ja'}, {signal,fetchImpl=fetch,checkCurrent=()=>{}}={}) {
   validateChat({message:'Room fit review',model});
-  if(!/^[A-Za-z0-9_-]{16,256}$/.test(apiKey??''))throw new HttpError(401,apiKey?'api_key_format':'api_key_missing',{source:'local'});
+  // Validate the underlying secret, but pass the metered credential to every model call.
+  const secret=typeof apiKey?.request==='function'?apiKey.secret:apiKey;
+  if(typeof secret!=='string'||!/^[A-Za-z0-9_-]{16,256}$/.test(secret))throw new HttpError(401,apiKey?'api_key_format':'api_key_missing',{source:'local'});
   signal?.throwIfAborted();checkCurrent();
   const allowed=new Set(['get_data_status','search_spaces','query_reservations','summarize_reservations','analyze_room_fit','get_evidence']);
   const listed=await client.listTools();
