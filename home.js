@@ -52,10 +52,15 @@ const strings = en ? {
   more:'Check Google Calendar for the remaining events.',google_unavailable:'Google Calendar could not be reached. Try again.',
   failed:'The request failed. Try again.',
   replayEvents:'Entry log',replayPlay:'Simulate arrival',replayPause:'Playing… Pause',replayContinue:'Resume replay',
-  replayResume:'Play next entry',replayDone:'Replay complete',replayReset:'Rewind log only',
+  replayResume:'Simulate return',replayDone:'Replay complete',replayReset:'Rewind log only',
   replayKeep:'Suggestions and bookings stay in place.',
   replayFirst:'A arrived. Seat search triggered.',replayExisting:'A arrived. Existing suggestions kept.',
-  replayAgain:'A returned. No new request.',
+  returnSearch:'A returned. Checked for an available seat.',returnKept:'Your seat is still booked',
+  returnReady:'Seat suggestion for your return',returnQuiet:'No desk needed right now',
+  eventSoon:'Your next event starts soon',eventNow:'Your event is in progress',
+  meetingSoon:'Your meeting starts soon',meetingNow:'Your meeting is in progress',
+  entryLog:{keep:'Kept your seat booking.',meeting:'Checked your schedule.',quiet:'No seat needed now.',
+    unchanged:'Kept the current workspace.',error:'Could not check your schedule.'},
   replay_unavailable:'The selected entry logs could not be loaded on this computer.',
 } : {
   admin:'管理者',consentContinue:'Google で続ける',consentCancel:'戻る',
@@ -98,10 +103,15 @@ const strings = en ? {
   more:'残りの予定は Google Calendar で確認してください。',google_unavailable:'Google Calendar にアクセスできませんでした。もう一度お試しください。',
   failed:'処理に失敗しました。もう一度お試しください。',
   replayEvents:'入室記録',replayPlay:'入室を体験する',replayPause:'再生中… 一時停止',replayContinue:'再生を再開',
-  replayResume:'次の入室まで再生',replayDone:'再生完了',replayReset:'ログだけ巻き戻す',
+  replayResume:'再入室を体験する',replayDone:'再生完了',replayReset:'ログだけ巻き戻す',
   replayKeep:'提案と予約はそのまま残ります。',
   replayFirst:'社員 A が入室。座席を検索しました。',replayExisting:'社員 A が入室。現在の提案を維持しました。',
-  replayAgain:'再入室。新たな提案は行いません。',
+  returnSearch:'社員 A が再入室。空席を再検索しました。',returnKept:'予約済みの席をそのまま使えます',
+  returnReady:'再入室に合わせて席を提案します',returnQuiet:'今は座席の提案はありません',
+  eventSoon:'まもなく次の予定です',eventNow:'予定の時間です',
+  meetingSoon:'まもなく会議です',meetingNow:'会議の時間です',
+  entryLog:{keep:'座席の予約を維持しました。',meeting:'直近の予定を確認しました。',quiet:'今は席を提案しません。',
+    unchanged:'現在の状態を維持しました。',error:'予定を確認できませんでした。'},
   replay_unavailable:'このパソコンで対象の入室ログを読み込めませんでした。',
 };
 const api = '/api/office/proactive';
@@ -582,11 +592,25 @@ function render() {
   $('officeDate').textContent = state.clock.date;
   $('officeClock').textContent = state.clock.time;
   $('arrivalStatusPanel').dataset.phase = phase;
-  const heading = phase === 'ready' && !state.cards?.some(card=>card.kind==='desk') ? strings.empty : strings[phase];
+  const reminder=phase==='ready' && arrival?.reminder;
+  const desk=state.cards?.find(card=>card.kind==='desk');
+  let heading=strings[phase];
+  if (phase==='ready') {
+    if (reminder) {
+      heading=reminder.meeting ? (reminder.ongoing?strings.meetingNow:strings.meetingSoon)
+        : (reminder.ongoing?strings.eventNow:strings.eventSoon);
+    } else if (desk?.status==='completed') heading=strings.completed;
+    else if (arrival.decision==='keep') heading=desk.time>state.clock.time?strings.confirmed:strings.returnKept;
+    else if (arrival.decision==='quiet') heading=strings.returnQuiet;
+    else if (!desk) heading=strings.empty;
+    else if (arrival.returning && desk.status==='proposed') heading=strings.returnReady;
+    else if (desk.booking) heading=strings[desk.status];
+  }
   if ($('arrivalStatus').textContent !== heading) $('arrivalStatus').textContent = heading;
   const source = arrival?.source === 'google' ? strings.googleSuffix : strings.sampleSuffix;
   const hint = phase === 'ready'
-    ? strings.arrived+arrival.time+source
+    ? reminder ? [reminder.time+'–'+reminder.end_time,reminder.title,reminder.room && (en?'Room ':'会議室 ')+reminder.room].filter(Boolean).join(' · ')
+      : (arrival.returning?(en?'Returned ':'再入室 '):strings.arrived)+arrival.time+source
     : phase === 'error' ? (state.arrival_error || state.error ? errorMessage(state.arrival_error ?? state.error) : strings.errorHint)
     : strings[phase+'Hint'];
   if ($('arrivalHint').textContent !== hint) $('arrivalHint').textContent = hint;
@@ -641,7 +665,7 @@ function renderReplay(phase) {
   button.dataset.action=replay.playing?'pause':retry?'retry':'play';
   button.disabled=busy || phase==='analyzing' || (replay.finished && !retry);
   button.textContent=replay.playing?strings.replayPause:retry?strings.update:
-    replay.finished?strings.replayDone:replay.entries.length?strings.replayResume:
+    replay.finished?strings.replayDone:replay.entries.length?[strings.replayResume,replay.next_time].filter(Boolean).join(' · '):
     replay.time!=='09:00:00'?strings.replayContinue:strings.replayPlay;
   $('resetArrivalReplay').disabled=busy;
   $('replayTimeline').hidden=!replay.playing && !replay.entries.length && replay.time==='09:00:00';
@@ -668,7 +692,8 @@ function renderReplay(phase) {
   $('replayEvents').replaceChildren(...replay.entries.map((event,index)=>{
     const row=node('li');
     row.append(node('time','',event.time.slice(0,8)),
-      node('span','',index?strings.replayAgain:event.suggestion_triggered?strings.replayFirst:strings.replayExisting));
+      node('span','',strings.entryLog[event.decision] ??
+        (event.suggestion_triggered?(index?strings.returnSearch:strings.replayFirst):strings.replayExisting)));
     return row;
   }));
 }
@@ -685,8 +710,13 @@ function controlReplay(action) {
       if (error.message!=='state_changed') throw error;
       state=await call('?locale='+locale);
     }
-    if (action==='tick' && state.replay.entries.length===1 && !state.replay.playing) {
-      requestAnimationFrame(()=>document.querySelector('[data-kind="desk"]')?.scrollIntoView({block:'center'}));
+    if (action==='tick' && state.replay.entries.length && !state.replay.playing) {
+      // Refresh only changed room suggestions, in the same serialized UI action.
+      if (state.calendar_status==='stale' && (visitor || state.google.connected)) {
+        state=await call('/check-calendar',calendarBody(),true);
+        lastCalendarCheck=Date.now();
+      }
+      requestAnimationFrame(()=>$('arrivalStatusPanel').scrollIntoView({block:'start'}));
     }
   });
 }

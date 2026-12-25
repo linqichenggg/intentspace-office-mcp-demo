@@ -192,3 +192,108 @@ test('Door replay uses visitor calendar, manual arrival, bookings and reset in o
   assert.equal(fresh.arrival_status,'waiting');
   assert.equal((await api('workspace')).reservations.length,40);
 });
+
+function doorScenario() {
+  let instant=Date.parse('2026-12-27T00:00:00Z');
+  const api=guest(()=>new Date(instant));
+  const enter=async()=>{
+    const play=await api('arrival-replay/play',{locale:'ja'});
+    instant+=5000;
+    return api('arrival-replay/tick',{play_id:play.replay.play_id});
+  };
+  const shift=async(index,time,end_time)=>{
+    const {events,revision}=await api('calendar');
+    const {id,title,date,people,notes}=events[index];
+    await api('calendar',{action:'update',operation_id:randomUUID(),event_id:id,confirmed:true,
+      expected_revision:revision,event:{title,date,time,end_time,notes,people}});
+  };
+  return {api,enter,shift};
+}
+
+for(const usage of ['unconfirmed','reserved','in_progress']) test('Visitor return at 11:28 with a '+usage+' morning desk',async()=>{
+  const {api,enter}=doorScenario();
+  await api('workspace');
+  await api('proactive/check-calendar',{locale:'ja'});
+  const first=await enter(),desk=first.cards[0];
+  assert.equal(first.replay.next_time,'11:28');
+  if(usage!=='unconfirmed'){
+    const {booking}=await api('proactive/confirm',confirm(desk));
+    if(usage==='in_progress') await api('transition',{action:'start',meeting_id:booking.id});
+  }
+  const next=await enter();
+  assert.equal(next.arrival.returning,true);
+  assert.equal(next.arrival.decision,'search');
+  assert.deepEqual(next.cards.map(c=>[c.kind,c.time,c.end_time]),[['desk','11:28','13:00'],['meeting','13:00','14:00']]);
+  assert.equal(next.cards[0].next_event.time,'13:00');
+  assert.equal((await api('proactive/check-calendar',{})).arrival_status,'ready');
+  const w=await api('workspace');
+  assert.equal(w.meetings.length,usage==='unconfirmed'?0:1);
+  if(usage==='reserved')assert.equal(w.meetings[0].actual_end,null);
+  if(usage==='in_progress')assert.equal(w.meetings[0].actual_end,'10:30');
+  await assert.rejects(api('proactive/confirm',confirm(desk)),{status:409});
+  const {booking}=await api('proactive/confirm',confirm(next.cards[0]));
+  assert.equal(booking.time,'11:28');
+  await api('transition',{action:'start',meeting_id:booking.id});
+  const live=await api('workspace');
+  assert.equal(live.meetings.length,w.meetings.length+1);
+  await api('workspace/demo/reset',resetBody(live));
+  assert.equal((await api('proactive')).arrival_status,'waiting');
+});
+
+test('Visitor return keeps a valid desk and shows the booked room for an imminent meeting',async()=>{
+  const {api,enter,shift}=doorScenario();
+  await api('workspace');
+  await shift(0,'11:36','12:00');
+  await api('proactive/check-calendar',{});
+  const first=await enter();
+  const desk=await api('proactive/confirm',confirm(first.cards[0]));
+  const room=await api('proactive/confirm',confirm(first.cards[1]));
+  const next=await enter();
+  assert.equal(next.arrival.decision,'keep');
+  assert.equal(next.arrival.reminder.room,room.booking.name);
+  assert.equal(next.cards[0].booking.id,desk.booking.id);
+  assert.equal(next.replay.entries[1].suggestion_triggered,false);
+  assert.equal((await api('proactive/check-calendar',{})).arrival_status,'ready');
+  assert.equal((await api('workspace')).meetings.length,2);
+  await api('transition',{action:'cancel',meeting_id:desk.booking.id});
+  assert.equal((await api('proactive')).arrival_status,'stale');
+});
+
+for (const [time,expected] of [['11:20','meeting'],['11:42','meeting'],['11:43','search'],['12:30','search']]) {
+  test('Visitor re-reads a changed calendar on return, meeting at '+time,async()=>{
+    const {api,enter,shift}=doorScenario();
+    await api('workspace');
+    await enter();
+    await shift(1,time,'14:00');
+    const next=await enter();
+    assert.equal(next.arrival.decision,expected);
+    const check=await api('proactive/check-calendar',{});
+    assert.equal(check.arrival_status,'ready');
+    if (expected==='meeting'){
+      assert.equal(next.arrival.reminder.time,time);
+      assert.equal(next.arrival.reminder.ongoing,time==='11:20');
+      assert.equal(check.cards.some(c=>c.kind==='desk'),false);
+      await shift(1,'13:00','14:00');
+      assert.equal((await api('proactive/check-calendar',{})).arrival_status,'stale');
+      assert.equal((await api('proactive/arrival',arrive())).cards[0].end_time,'13:00');
+    }else assert.equal(next.cards[0].end_time,time);
+  });
+}
+
+test('A moved meeting never directs a returning employee to a stale room',async()=>{
+  const {api,enter,shift}=doorScenario();
+  await api('workspace');
+  await shift(0,'11:35','12:00');
+  const rooms=await api('proactive/check-calendar',{});
+  await api('proactive/confirm',confirm(rooms.cards[0]));
+  await enter();
+  await shift(0,'11:38','12:05');
+  const next=await enter();
+  assert.equal(next.calendar_status,'stale');
+  assert.equal(next.cards.some(c=>c.time==='11:35'),false);
+  assert.equal(next.arrival.reminder.time,'11:38');
+  assert.equal(next.arrival.reminder.room,undefined);
+  assert.equal((await api('workspace')).meetings.length,1);
+  const check=await api('proactive/check-calendar',{});
+  assert.equal(check.notices[0].moved.time,'11:38');
+});

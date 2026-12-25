@@ -133,7 +133,7 @@ export function selectArrivalReplay(rows, spaces, {date, gateName, firstTime}) {
 export const arrivalReplayPath = '/api/office/arrival-replay';
 export const isArrivalReplayPath = path => path === arrivalReplayPath || path.startsWith(arrivalReplayPath + '/');
 // Door times are offsets on a replay timeline, independent of the office date.
-// Only the first entry signals a real arrival in the active simulated workspace.
+// Each new entry is evaluated against the current workspace, even after a pause.
 const demoLog = {gateName:'デモ入口 / Demo entrance',times:['09:07:18.150','11:28:31.200'],source:'synthetic'};
 // Skip the long gap between the first arrival and re-entry at a faster rate.
 const speed = log => log.entries.length ? 2400 : 600;
@@ -151,6 +151,7 @@ export function doorLog(workspace,now) {
   return {
     source:log?.source??'synthetic', gate:log?.gateName??demoLog.gateName,
     time:new Date(cursor).toISOString().slice(11,19), entries, playing,
+    next_time:log?.times[entries.length]?.slice(0,5),
     finished:Boolean(log && entries.length===log.times.length),
     ...(playing?{play_id:log.playId,remaining_ms:Math.ceil((stop-cursor)/speed(log)),speed:speed(log)}:{}),
   };
@@ -179,10 +180,12 @@ export async function controlDoorLog(workspace,action,input,{now,loadLog,arrive}
     const time=log.times[log.entries.length];
     log.position=position(log,now());
     if (log.position===millis(time)) {
-      const triggered=log.entries.length===0 && await arrive({
+      const result=await arrive({
         event_id:log.playId,employee_id:'A',direction:'enter',locale:log.locale
-      },time.slice(0,5));
-      log.entries.push({time,suggestion_triggered:triggered});
+      },time.slice(0,5),log.entries.length>0);
+      // Do not restore a log that was reset while a calendar read was pending.
+      if (workspace.getDoorLog()?.playId!==input.play_id) throw new HttpError(409,'state_changed');
+      log.entries.push({time,...result});
     } else if (action==='/tick') return;
     log.started=null;
   }

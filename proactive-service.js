@@ -40,6 +40,9 @@ const googleCalendarEdit = z.object({
 const fit = (item, date) => item.date === date && !item.deleted && ['reserved','in_progress'].includes(item.status);
 const calendarFingerprint = events => createHash('sha256').update(JSON.stringify(events)).digest('hex');
 
+// Seat checks omit descriptions. Compare only fields shared by both calendar reads.
+const scheduleKey=events=>calendarFingerprint(events.map(({notes,...event})=>event));
+
 function roomAvailability(snapshot,date,planId) {
   return calendarFingerprint(snapshot.reservations.filter(r=>r.date===date && r.request?.kind!=='desk' &&
     !r.deleted && r.status!=='cancelled' && (!planId || r.plan_id!==planId)).map(r=>[r.id,r.version,r.space_id,r.start,r.end]));
@@ -59,6 +62,8 @@ function demoCalendar(workspace, date) {
   }];
 }
 
+const minDeskMinutes=15;
+const officeClose=18*60;
 function deskSlot(arrival, events, meetings) {
   const intervals = [
     ...events.filter(event => event.blocking).map(event => [minutes(event.time),minutes(event.end_time)]),
@@ -67,10 +72,37 @@ function deskSlot(arrival, events, meetings) {
   let start = minutes(arrival.time);
   for (const [left,right] of intervals) {
     if (right <= start) continue;
-    if (left-start >= 15) return [start,Math.min(left,1080)];
+    if (left-start >= minDeskMinutes) return [start,Math.min(left,officeClose)];
     start = Math.max(start,right);
   }
-  return [start,1080];
+  return [start,officeClose];
+}
+
+// A door event concerns the current gap only. Do not silently skip a meeting
+// to suggest an unrelated desk later in the day.
+function entryContext(run,events,meetings) {
+  const now=minutes(run.time);
+  const bookings=meetings.filter(b=>fit(b,run.date) && b.end>now);
+  const cutoff=now+minDeskMinutes;
+  const soon=bookings.filter(b=>b.start<cutoff).sort((a,b)=>a.start-b.start);
+  const blocks=events.filter(e=>e.blocking && e.end_time>run.time && minutes(e.time)<cutoff);
+  const unavailable=blocks.some(e=>e.timed===false || e.kind==='outOfOffice');
+  const desk=soon.find(b=>b.request.kind==='desk');
+  // A moved or cancelled meeting may leave a room booked at the old time.
+  // It still blocks the slot, but must never direct the employee to the old room.
+  const linkedEvent=b=>blocks.find(e=>e.id===b.calendar_event_id && e.time===b.time && e.end_time===b.end_time);
+  const room=soon.find(b=>b.request.kind==='meeting' && (!b.calendar_event_id || linkedEvent(b)));
+  const event=room ? linkedEvent(room) ?? room : blocks.find(e=>e.kind==='default' && e.people!==1);
+  let reminder;
+  if (!unavailable && event) {
+    reminder={title:event.title,time:event.time,end_time:event.end_time,
+      ...(room?{room:room.name}:{}),ongoing:event.time<=run.time,
+      meeting:Boolean(room || event.people>1 || event.room || event.video)};
+  }
+  if (desk) return {decision:'keep',bookingId:desk.id,reminder};
+  if (reminder) return {decision:'meeting',reminder};
+  if (soon.length || blocks.length || cutoff>officeClose) return {decision:'quiet'};
+  return null;
 }
 
 function relevantEvents(events, arrival) {
@@ -249,6 +281,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
   function runStatus(run, kind) {
     if (!run) return 'waiting';
     if (run.status !== 'ready') return run.status;
+    if (run.bookingId && !workspace.snapshot().meetings.some(b=>b.id===run.bookingId && !b.deleted && b.status!=='cancelled')) return 'stale';
     if (kind === 'calendar' && run.editRevision !== workspace.googleCalendarRevision()) return 'stale';
     if (run.planId && workspace.hasCancelledPlan(run.planId)) return 'stale';
     if (run.planId) {
@@ -263,7 +296,13 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
 
   function runCards(run, status, kind, snapshot, locale) {
     if (status !== 'ready') return [];
-    return run.cards.filter(item => item.kind === kind).map(item => {
+    if (kind==='desk' && run.bookingId) {
+      const b=snapshot.meetings.find(b=>b.id===run.bookingId);
+      return [{kind,id:b.id,date:b.date,title:b.title,time:b.time,end_time:b.actual_end??b.end_time,
+        status:b.status==='reserved'?'confirmed':b.status,booking:{id:b.id,name:b.name}}];
+    }
+    return run.cards.filter(item => item.kind === kind &&
+      (kind!=='meeting' || item.date!==snapshot.clock.date || item.time>=snapshot.clock.time)).map(item => {
       const booking = snapshot.meetings.find(record => record.plan_id === run.planId && record.proposal_id === item.id && !record.deleted && record.status !== 'cancelled');
       const reactions = item.reactions ?? [];
       const feedback = kind === 'desk' ? {reactions,reason:arrivalReactionReason(reactions,locale ?? run.locale ?? 'ja',
@@ -280,7 +319,8 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     const time = snapshot.clock.date === date ? snapshot.clock.time : '09:00';
     const seat = current(snapshot), room = current(snapshot,'calendar');
     const arrivalStatus = runStatus(seat,'arrival'), calendarStatus = runStatus(room,'calendar');
-    const arrival = seat ? {date:seat.date,time:seat.time,source:seat.source,event_id:seat.eventId} : undefined;
+    const arrival = seat ? {date:seat.date,time:seat.time,source:seat.source,event_id:seat.eventId,
+      decision:seat.decision,reminder:seat.reminder,returning:seat.returning} : undefined;
     return {
       clock:{date,time},google:google.status(),replay:doorLog(workspace,elapsed()),
       ...(google.sample?{sample_schedule:workspace.employeeCalendar().events.filter(e=>e.date===date&&e.status==='active'),sample_revision:snapshot.calendar_revision,swaps:snapshot.room_swaps}:{}),deployment:stored?'cloud':'local',
@@ -310,9 +350,24 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     const signal = AbortSignal.timeout(15000);
     const events = await calendar(run.date,run.source,signal,false);
     assertCurrent(run,snapshot,'arrival');
+    if (run.door) {
+      const room=current(snapshot,'calendar');
+      if (room?.date===run.date && room.source===run.source && room.status==='ready' &&
+          room.scheduleKey!==scheduleKey(events)) {
+        room.status='stale';
+        workspace.saveCalendarRun(room);
+      }
+      const context=entryContext(run,events,snapshot.meetings);
+      if (context) {
+        Object.assign(run,context);
+        complete(run,[],[]);
+        return;
+      }
+      run.decision='search';
+    }
     const [start,end] = deskSlot(run,events,snapshot.meetings);
     const duration = Math.min(end-start,480);
-    if (duration < 15) {
+    if (duration < minDeskMinutes) {
       complete(run,[],[]);
       return;
     }
@@ -337,17 +392,40 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     run.error = error instanceof HttpError ? error.message : error.name === 'TimeoutError' ? 'agent_timeout' : 'arrival_unavailable';
   }
 
-  function receiveArrival(input,entryTime='09:05') {
+  async function replayArrival(input,entryTime,returning) {
+    const changed=await receiveArrival(input,entryTime,{returning});
+    if (!changed) return {suggestion_triggered:false,decision:'unchanged'};
+    const run=current(workspace.snapshot());
+    if (run?.eventId!==input.event_id) throw new HttpError(409,'state_changed');
+    const decision=run.status==='error'?'error':run.decision;
+    return {suggestion_triggered:decision==='search',decision};
+  }
+
+  function receiveArrival(input,entryTime='09:05',door=null) {
     const snapshot = workspace.snapshot(), previous = current(snapshot);
     const prior = active?.eventId===input.event_id?active:runs.get(input.event_id);
     if (prior && prior.reset === snapshot.reset_generation) return false;
-    if (['ready','analyzing'].includes(runStatus(previous,'arrival'))) return false;
+    const status=runStatus(previous,'arrival');
+    // Rewinding the log must not rewind the office clock or replace the current suggestion.
+    if (status==='analyzing' || (status==='ready' && (!door || entryTime<=previous.time))) return false;
     const date = workspace.referenceDate();
     const time = snapshot.clock.date === date && snapshot.clock.time > entryTime ? snapshot.clock.time : entryTime;
+    // Wrap up only sessions explicitly started in the simulator. A reservation
+    // alone is never evidence of attendance.
+    if (door) {
+      for (const booking of snapshot.meetings) {
+        if (booking.status==='in_progress' && booking.date===date && booking.end_time<=time)
+          workspace.transition(booking.id,'finish');
+      }
+    }
     workspace.recordArrival(date,time);
     const next = workspace.snapshot(), connection = google.status();
     const run = {date,time,locale:input.locale,reset:next.reset_generation,eventId:input.event_id,status:'analyzing',
       source:google.sample?'sample':connection.connected || connection.reauthorize ? 'google' : 'demo',connectionVersion:google.version()};
+    if (door || previous?.door) {
+      run.door=true;
+      run.returning=door?.returning ?? previous.returning;
+    }
     active = run;
     runs.set(input.event_id,run);
     if (runs.size > 30) runs.delete(runs.keys().next().value);
@@ -355,7 +433,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       if (current(workspace.snapshot()) === run) workspace.saveArrivalRun(run);
       return true;
     });
-    if (stored) return task;
+    if (stored || door) return task;
     void task;
     return true;
   }
@@ -418,12 +496,21 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
           seat.status='stale';
           seatChanged=true;
         }
+      } else if (seat.door && seat.decision!=='search') {
+        const context=entryContext(seat,seatEvents,snapshot.meetings);
+        if (seat.decision!==context?.decision || seat.bookingId!==context?.bookingId) {
+          seat.status='stale';
+          seatChanged=true;
+        } else if (JSON.stringify(seat.reminder)!==JSON.stringify(context?.reminder)) {
+          seat.reminder=context.reminder;
+          seatChanged=true;
+        }
       } else if (desk?.status==='proposed' && overlapsCalendar(desk,seatEvents)) {
         seat.status='stale';
         seatChanged=true;
       } else if (!desk || desk.status==='no_slot') {
         const [start,end]=deskSlot({...seat,time:snapshot.clock.time},seatEvents,snapshot.meetings);
-        if (end-start>=15 && seat.emptyKey!==calendarFingerprint([start,end,snapshot.revision])) {
+        if (end-start>=minDeskMinutes && seat.emptyKey!==calendarFingerprint([start,end,snapshot.revision])) {
           seat.status='stale';
           seatChanged=true;
         }
@@ -449,7 +536,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
         previous.googleAi === googleAi && previous.eligibleCount===eligible.length) return seatChanged;
 
     const run = {date,anchor,analysisScope,page:index,availability:roomAvailability(snapshot,date),notices,eligibleCount:eligible.length,time,reset:snapshot.reset_generation,source:google.sample?'sample':'google',connectionVersion,status:'analyzing',
-      googleAi,includeDescription,fingerprint,editRevision};
+      googleAi,includeDescription,fingerprint,scheduleKey:scheduleKey(events),editRevision};
     calendarRun = run;
     const checkCurrent = () => assertCurrent(run,snapshot,'calendar');
     const pending = eligible.slice(index*12,index*12+12);
@@ -577,7 +664,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       const schema=action==='/tick'||action==='/pause'?localeInput.extend({play_id:z.string().uuid()}):localeInput;
       const input=schema.safeParse(await readJson(request,500));
       if (!input.success) throw new HttpError(400,'arrival_invalid');
-      await controlDoorLog(workspace,action,input.data,{now:elapsed,loadLog,arrive:receiveArrival});
+      await controlDoorLog(workspace,action,input.data,{now:elapsed,loadLog,arrive:replayArrival});
       return json(view(input.data.locale));
     }
     if (url.pathname === prefix && request.method === 'GET') {
