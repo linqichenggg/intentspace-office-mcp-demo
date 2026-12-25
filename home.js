@@ -38,7 +38,7 @@ const strings = en ? {
   sampleSuffix:' · Sample calendar',googleSuffix:' · Google Calendar',expired:'Suggestions expired',
   expiredHint:'Simulate another arrival to check availability again.',error:'Suggestions could not be generated',
   errorHint:'Check the calendar connection or simulate another arrival.',seat:'Seat',room:'Meeting room',
-  confirmed:'Booked',confirm:'Confirm booking',choice:'Space',next:'Before the next event',free:'Available in the simulation',
+  confirmed:'Booked',in_progress:'In use',completed:'Finished',confirm:'Confirm booking',choice:'Space',next:'Before the next event',free:'Available in the simulation',
   seatReactions:'Seat preferences',seatReactionLabels:{focus:'I want to focus',talk:'I want to talk',cold:'I get cold easily',hot:'I get hot easily',other:'Another seat'},
   clearTemperature:'Clear temperature preference',reactionNoMatch:'No seat matched. Your original suggestion is still available to review.',
   arrival_reaction_invalid:'The seat preference could not be read. Try again.',
@@ -89,7 +89,7 @@ const strings = en ? {
   sampleSuffix:' ・ サンプル日程',googleSuffix:' ・ Google Calendar',expired:'提案の有効期限が切れました',
   expiredHint:'もう一度入室をシミュレーションして、空きを確認してください。',error:'提案を作成できませんでした',
   errorHint:'カレンダーの接続を確認するか、もう一度入室をシミュレーションしてください。',seat:'個人席',room:'会議室',
-  confirmed:'予約済み',confirm:'確認して予約',choice:'スペース',next:'次の予定まで',free:'この時間帯に空きがあります（模擬）',
+  confirmed:'予約済み',in_progress:'利用中',completed:'終了',confirm:'確認して予約',choice:'スペース',next:'次の予定まで',free:'この時間帯に空きがあります（模擬）',
   seatReactions:'席の希望',seatReactionLabels:{focus:'集中したい',talk:'人と話したい',cold:'少し寒がり',hot:'少し暑がり',other:'別の席'},
   clearTemperature:'寒さ・暑さの設定を解除',reactionNoMatch:'条件に合う席がありませんでした。元の提案のままです。',
   arrival_reaction_invalid:'席の希望を読み取れませんでした。もう一度お試しください。',
@@ -183,7 +183,7 @@ $('useGoogleAi').checked=false;
 if(visitor){
   $('tourIntro').hidden=false;
   $('tourTitle').textContent=en?'Visitor demo':'体験モード';
-  $('tourHint').textContent=en?'Try arriving, book the 13:00 meeting, then change 8 people to 3.':'入室して席を選び、13時の会議室を予約。次に人数を8人から3人に変更できます。';
+  $('tourHint').textContent=en?'Book the 13:00 meeting, then change 8 people to 3. The demo starts fresh each day (Japan time).':'入室・予約後、13時の会議を8人から3人に変更できます。体験データは毎日0時（日本時間）に更新されます。';
   document.body.classList.add('visitor');
   $('tourReset').hidden=false;
   $('tourReset').textContent=en?'Reset demo':'デモをリセット';
@@ -498,8 +498,8 @@ function renderCards() {
         article.append(change);
       }
     }
-    if (card.status === 'confirmed') {
-      article.append(node('p','arrivalBooked',strings.confirmed+' · '+card.booking.name));
+    if (card.booking && ['confirmed','in_progress','completed'].includes(card.status)) {
+      article.append(node('p','arrivalBooked',strings[card.status]+' · '+card.booking.name));
       if (card.downsize) article.append(node('p','arrivalBasis',card.downsize.name+' → '+card.booking.name+
         (en?' · Released '+card.downsize.minutes+' min (simulation)':' ・ 元の部屋を'+card.downsize.minutes+'分解放しました（模擬）')));
       return article;

@@ -3747,3 +3747,20 @@ test('Calendar checks only send changed events to GPT and recheck rooms after ex
   await check('/refresh');
   assert.equal(calls,14);
 });
+
+test('Combined reports label equipment dates accurately for matching and different periods',async()=>{
+  for(const same of [true,false]){
+    const data=equipmentFixture();
+    if(same){
+      for(const row of data.records)row.date='2026-10-19';
+      data.coverage={start:'2026-10-16',end:'2026-10-22'};
+    }
+    const f=await combinedFixture({data});
+    const response=await f.request('improvements',{...f.input,locale:'ja'});
+    assert.equal(response.status,200);
+    const report=await response.json();
+    assert.doesNotMatch(report.summary,/別期間/);
+    assert.ok(report.summary.includes(f.input.start_date)&&report.summary.includes(f.input.end_date));
+    assert.match(report.summary,/設備コメント3件/);
+  }
+});

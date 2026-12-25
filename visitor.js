@@ -1,6 +1,6 @@
 // Isolated, cookie-scoped visitor sessions. No Google credentials or enterprise files.
 import {randomUUID} from 'node:crypto';
-import {createMeetingState, historicalDemoReservations, HISTORICAL_DEMO_ANCHOR} from './meeting-state.js';
+import {createMeetingState, historicalDemoReservations, HISTORICAL_DEMO_ANCHOR, jstDate} from './meeting-state.js';
 import {officeRooms, handleStoredOfficeRequest} from './office-service.js';
 import {createArrivalReplay, createRealReplay, isArrivalReplayPath} from './real-replay.js';
 import {createEquipmentFeedback} from './equipment-feedback.js';
@@ -73,10 +73,16 @@ export async function visitorRequest(request,storage,now=()=>new Date()) {
   const saved=storage.load();
   if(!saved && !get)throw new HttpError(409,'state_changed');
   const version=saved?.version??0;
-  let state=saved?.state??initialState(now);
+  // A simulated clock can advance independently of the real day. Old saves
+  // predate visitor_day, so use their saved clock date during migration.
+  const today=jstDate(now());
+  const savedDay=saved?.state.visitor_day ?? saved?.state.clock.date;
+  const newDay=Boolean(saved && savedDay<today);
+  if(newDay && !get)throw new HttpError(409,'state_changed');
+  let state=!saved || newDay ? initialState(now) : saved.state;
   const round=state.instance_id;
   if(!get && request.headers.get('X-Visitor-Round')!==round)throw new HttpError(409,'state_changed');
-  let changed=!saved;
+  let changed=!saved || newDay;
   let response;
   if(path==='/api/office/workspace/demo/reset' && request.method==='POST'){
     const body=await readJson(request,1000);
@@ -99,7 +105,7 @@ export async function visitorRequest(request,storage,now=()=>new Date()) {
       commit:(_,next)=>{state={...next,replay:state.replay};changed=true;return true;}
     },{now,storedProactive:true,visitorCalendar,...reports});
   }
-  if(response.ok && (changed?!storage.commit(version,state):(storage.load()?.version??0)!==version))throw new HttpError(409,'state_changed');
+  if(response.ok && (changed?!storage.commit(version,{...state,visitor_day:today}):(storage.load()?.version??0)!==version))throw new HttpError(409,'state_changed');
   response.headers.set('X-Visitor-Round',state.instance_id);
   return response;
 }

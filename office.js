@@ -1386,7 +1386,7 @@ $('adminAskForm').addEventListener('submit',event=>{
   event.preventDefault();perform(async()=>{
     if(!apiSession.configured)throw new Error('keyRequired');
     const question=$('adminQuestion').value.trim(),auth=apiSession.begin(question);
-    const result=await api('data/chat',{body:{message:question+'\n'+(locale==='en'?'Answer in English.':'日本語で回答してください。'),model:apiSession.model,history:[]},headers:auth.headers,signal:auth.signal});
+    const result=await api('data/chat',{body:{locale,message:question+'\n'+(locale==='en'?'Answer in English.':'日本語で回答してください。'),model:apiSession.model,history:[]},headers:auth.headers,signal:auth.signal});
     if(disposed)return;chatText=result.answer;chatTrace={trace:result.trace,usage:result.usage};adminPage=0;renderAdmin();
   });
 });

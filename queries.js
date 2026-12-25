@@ -55,6 +55,13 @@ function reservation(r, db) {
   return { reservation_id: r.reservations_id, space_id: r.space_id, space_name: r.space_name, date: r.base_condition_start_date, start_raw: r.base_condition_start_time_jst, end_raw: r.base_condition_end_time_jst, people_count: Number(r.total_people_count), status: r.reservation_status, is_used: ['true','false'].includes(r.is_used) ? r.is_used === 'true' : null, category: db.categories.get(r.reservations_id) ?? null };
 }
 
+// Count the entire filtered selection before paging. A reservation that
+// wasn't cancelled is not necessarily a completed meeting.
+function reservationCounts(rows) {
+  const cancelled=rows.filter(row=>row.reservation_status==='cancelled').length;
+  return {total:rows.length,cancelled,excluding_cancelled:rows.length-cancelled};
+}
+
 function groupReservations(rows) {
   const groups = new Map();
   for (const row of rows) {
@@ -134,9 +141,21 @@ export function runTool(name, args, db) {
     if (args.status === 'used') rows = rows.filter(r => r.is_used === 'true');
     if (args.status === 'unused_not_precancelled') rows = rows.filter(r => (db.scope==='current_workspace'?r.is_used==='false':r.is_used!=='true') && r.is_reserved === 'true');
     result = { total: rows.length, items: rows.slice(args.offset, args.offset + args.limit).map(r => reservation(r, db)) };
+    if(db.scope==='current_workspace' && (!args.status || args.status==='all'))result.reservation_counts=reservationCounts(rows);
   } else if (name === 'summarize_reservations') {
     const rows = selectedRows(db, args), groups = groupReservations(rows);
+    if (db.scope==='current_workspace') {
+      for (const group of groups) {
+        group.reservation_counts=reservationCounts(group.records);
+        group.unused_not_precancelled=group.records.filter(r=>r.is_reserved==='true' && r.is_used==='false').length;
+        group.unknown_use=group.records.filter(r=>r.is_reserved==='true' && !['true','false'].includes(r.is_used)).length;
+      }
+    }
     result = { total_records: rows.length, total_spaces: groups.length, metric_definition: '事前キャンセルを除く未利用 = is_reserved=true かつ is_used!=true。レコード件数の集計であり、時間ベースの稼働率ではありません。', items: groups.map(({records, ...group}) => group).sort((a,b) => b.unused_not_precancelled - a.unused_not_precancelled || a.space_id.localeCompare(b.space_id)).slice(0,args.limit) };
+    if (db.scope==='current_workspace') {
+      result.reservation_counts=reservationCounts(rows);
+      result.metric_definition='現在の模擬予約。未利用はis_reserved=trueかつis_used=falseの確定記録のみ。未開始・実施中は未確定。参加・削除記録は含めません。';
+    }
   } else if (name === 'detect_unused_reservations') {
     result = detectUnusedReservations(selectedRows(db, args), args, db);
   } else if (name === 'analyze_room_fit') {
@@ -148,10 +167,6 @@ export function runTool(name, args, db) {
     if (!r) throw new Error('指定した予約 ID は見つかりません');
     result = { record: reservation(r, db), source: { file: 'reservations.csv', sha256: db.sources['reservations.csv'].sha256, logical_record_including_header: db.reservations.indexOf(r) + 2 }, classification_source: 'reservations_classified_mapping.csv' };
   } else throw new Error('不明なツールです');
-  if(db.scope==='current_workspace'&&name==='summarize_reservations'){
-    result.metric_definition='現在の模擬予約。未利用はis_reserved=trueかつis_used=falseの確定記録のみ。未開始・実施中は未確定。参加・削除記録は含めません。';
-    for(const item of result.items){const rows=selectedRows(db,args).filter(r=>r.space_id===item.space_id);item.unused_not_precancelled=rows.filter(r=>r.is_reserved==='true'&&r.is_used==='false').length;item.unknown_use=rows.filter(r=>r.is_reserved==='true'&&!['true','false'].includes(r.is_used)).length;}
-  }
   if (name === 'get_data_status' && db.roomFitContext) result.available_tools.push('analyze_room_fit');
   return { result, meta: {...meta(db),...(db.scope?{scope:db.scope}:{})} };
 }

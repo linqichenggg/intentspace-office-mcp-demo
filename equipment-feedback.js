@@ -201,8 +201,8 @@ export async function runEquipmentFeedbackAgent(client,apiKey,input,{synthetic=f
             }
           }
         const summary=allocationPeriod?allocationDraft.summary+(locale==='en'
-          ?` Separately reviewed ${read.size} historical comments; ${draft.items.length} equipment inspection candidates. Historical comments do not establish current faults.`
-          :` 別期間の履歴コメント${read.size}件を確認し、設備点検候補は${draft.items.length}件です。過去のコメントから現在の故障は断定しません。`):draft.summary;
+          ?` Reviewed ${read.size} equipment comments (${start_date} – ${end_date}); ${draft.items.length} equipment inspection candidates. Historical comments do not establish current faults.`
+          :` 設備コメント${read.size}件（${start_date} 〜 ${end_date}）を確認し、設備点検候補は${draft.items.length}件です。過去のコメントから現在の故障は断定しません。`):draft.summary;
         return { source:allocationPeriod?'combined_improvement':synthetic?'synthetic':'enterprise_feedback',version,period:{start_date,end_date},reviewed_comments:read.size,model,usage,trace,
           ...(allocationPeriod?{allocation:{analysis:allocation,draft:{...allocationDraft,model}},allocation_period:allocationPeriod}:{}),
           summary,items:draft.items.map((item,index)=>({...item,id:'inspection-'+index,evidence:item.evidence_ids.map(id=>verified.get(id))})) };

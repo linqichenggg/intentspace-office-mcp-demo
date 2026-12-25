@@ -1845,3 +1845,26 @@ test('クラウドの小会議室変更は元の設備条件を保持し、保�
   assert.equal((await check()).cards[0].status,'confirmed');
   assert.equal((await storedCall(memoryStorage(),'workspace',undefined,options)).room_swaps.count,0);
 });
+
+test('Reservation answers count cancellations across all pages and explain terse replies',async()=>{
+  const storage=memoryStorage(),args={space_id:'tsg-room-b',start_date:'2026-10-16',end_date:'2026-10-22'};
+  await storedCall(storage,'workspace',undefined,publishedHistory);
+  const query=async(name,extra={})=>(await storedCall(storage,'data/call',
+    {name,arguments:{...args,limit:1,...extra}},publishedHistory)).result.structuredContent.result;
+  for(const name of ['query_reservations','summarize_reservations']){
+    const result=await query(name);
+    assert.equal(result.items.length,1);
+    assert.deepEqual(result.reservation_counts,{total:15,cancelled:5,excluding_cancelled:10});
+  }
+  assert.equal((await query('query_reservations',{status:'used'})).reservation_counts,undefined);
+  for(const en of [false,true]){
+    let requests=0;
+    const fetchImpl=async()=>Response.json({output:++requests===1?
+      [{type:'function_call',call_id:'r1',name:'query_reservations',arguments:JSON.stringify({...args,limit:1})}]:
+      [{type:'message',content:[{type:'output_text',text:en?'15 records':'15件'}]}]});
+    const result=await storedCall(storage,'data/chat',{locale:en?'en':'ja',message:en?'How many?':'予約数だけ。',model:'gpt-4.1-mini',history:[]},
+      {...publishedHistory,answerer:(client,key,input)=>answerQuestion(client,key,input,{fetchImpl})});
+    assert.equal(requests,2);
+    assert.match(result.answer,en?/5 cancelled.*10 excluding cancellations/:/取消済み5件.*取消を除くと10件/);
+  }
+});

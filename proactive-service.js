@@ -267,7 +267,10 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       const reactions = item.reactions ?? [];
       const feedback = kind === 'desk' ? {reactions,reason:arrivalReactionReason(reactions,locale ?? run.locale ?? 'ja',
         {rememberedTemperature:item.remembered_temperature})} : {};
-      return {...item,...feedback,plan_id:run.planId,...(booking ? {status:'confirmed',booking:{id:booking.id,name:booking.name}} : {})};
+      const card={...item,...feedback,plan_id:run.planId};
+      if (!booking) return card;
+      return {...card, status:booking.status==='reserved'?'confirmed':booking.status,
+        end_time:booking.actual_end ?? booking.end_time, booking:{id:booking.id,name:booking.name}};
     });
   }
 
@@ -410,7 +413,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       assertCurrent(seat,snapshot,'arrival');
       const desk=runCards(seat,'ready','desk',snapshot)[0];
       if (seat.source!=='google' && seat.source!=='sample') {
-        if (desk?.status!=='confirmed') {
+        if (!desk?.booking) {
           seat.status='stale';
           seatChanged=true;
         }

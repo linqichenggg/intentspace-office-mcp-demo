@@ -14,7 +14,7 @@ function guest(day='2026-12-27'){
   return async(path,body,expected=round)=>{
     const req=new Request('https://example.org/api/office/'+path,{method:body?'POST':'GET',
       headers:{'X-Visitor-Round':expected??'','Content-Type':'application/json'},body:JSON.stringify(body)});
-    const response=await visitorRequest(req,storage,()=>new Date(day+'T00:00:00Z'));
+    const response=await visitorRequest(req,storage,typeof day==='function'?day:()=>new Date(day+'T00:00:00Z'));
     assert.ok(response.ok);
     round=response.headers.get('X-Visitor-Round');
     assert.ok(round);
@@ -111,4 +111,52 @@ test('Same-browser visitor and regular workspaces use independent cookies and na
   await get({cookie});await get({...mode,cookie});
   assert.notEqual(names[0],names[1]);assert.match(names[1],/^visitor:/);
   assert.deepEqual(names.slice(0,2),names.slice(2));
+});
+
+test('Visitor day follows JST midnight, retaining same-day progress and rejecting stale writes',async()=>{
+  let instant='2026-12-27T14:58:00Z';
+  const api=guest(()=>new Date(instant));
+  const initial=await api('workspace');
+  assert.equal(initial.today,'2026-12-27');
+  const a=await api('proactive/arrival',arrive());
+  await api('proactive/confirm',confirm(a.cards.find(c=>c.kind==='desk')));
+  await api('insights/import-batch',{});
+  await api('arrival-replay/play',{locale:'ja'});
+  instant='2026-12-27T14:59:59Z';
+  const before=await api('workspace');
+  assert.equal(before.instance_id,initial.instance_id);
+  assert.equal(before.meetings.length,1);
+  instant='2026-12-27T15:00:00Z';
+  await assert.rejects(api('proactive/arrival',arrive()),{status:409});
+  const home=await api('proactive');
+  assert.equal(home.clock.date,'2026-12-28');
+  assert.equal(home.clock.time,'09:00');
+  const after=await api('workspace');
+  assert.notEqual(after.instance_id,before.instance_id);
+  assert.equal(after.meetings.length,0);
+  assert.equal(after.reservations.length,40);
+  assert.equal((await api('insights')).batch_imported,false);
+  assert.equal((await api('arrival-replay')).replay.playing,false);
+  assert.deepEqual((await api('calendar')).events.map(e=>e.date),['2026-12-28','2026-12-28','2026-12-29']);
+  assert.deepEqual((await api('proactive/check-calendar',{locale:'ja'})).cards.map(c=>c.time),['10:30','13:00']);
+  await assert.rejects(api('workspace/demo/reset',resetBody(before),before.instance_id),{status:409});
+  assert.equal((await api('workspace')).instance_id,after.instance_id);
+});
+
+test('Home cards follow actual start and finish, including an early finish',async()=>{
+  const api=guest();
+  await api('workspace');
+  const a=await api('proactive/arrival',arrive());
+  const card=a.cards.find(c=>c.kind==='desk');
+  const {booking}=await api('proactive/confirm',confirm(card));
+  const read=async()=>(await api('proactive')).cards.find(c=>c.kind==='desk');
+  assert.equal((await read()).status,'confirmed');
+  await api('transition',{meeting_id:booking.id,action:'start'});
+  assert.equal((await read()).status,'in_progress');
+  await api('transition',{meeting_id:booking.id,action:'finish',end_time:'09:25'});
+  const finished=await read();
+  assert.equal(finished.status,'completed');
+  assert.equal(finished.end_time,'09:25');
+  assert.equal(finished.booking.name,booking.name);
+  assert.equal((await api('workspace')).current_meetings.length,0);
 });

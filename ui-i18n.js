@@ -618,7 +618,7 @@ const improvementUnifiedMessages={
   improvementScope:['分析範囲','Analysis scope'],improvementScopeAllocation:['会議室の配分','Room allocation'],improvementScopeEquipment:['設備コメント','Equipment comments'],improvementScopeCombined:['総合分析','Combined analysis'],
   improvementReservationStart:['模擬予約：開始日','Simulated bookings: from'],improvementReservationEnd:['模擬予約：終了日','Simulated bookings: to'],
   improvementFeedbackStart:['実コメント：開始日','Real comments: from'],improvementFeedbackEnd:['実コメント：終了日','Real comments: to'],
-  improvementSourceBoundary:['模擬予約と実コメントは別の期間・出典です。因果関係や現在の故障を推定しません。','Simulated bookings and real comments have separate periods and sources. No causal link or current fault is inferred.'],
+  improvementSourceBoundary:['模擬予約と実コメントは出典が異なります。各対象期間をご確認ください。因果関係や現在の故障を推定しません。','Simulated bookings and real comments come from different sources. Check each date range. No causal link or current fault is inferred.'],
   improvementUnifiedDescription:['1つのAgentが対象データのMCPを選び、根拠を確認して改善提案をまとめます。予約は変更しません。','One Agent selects MCP tools, checks evidence and returns an improvement report. No bookings are changed.'],
   improvementUnifiedCandidates:['改善の確認候補','Improvement candidates'],improvementUnifiedReport:['改善提案','Improvement report'],
   improvementUnifiedEmpty:['この範囲の確認候補はありません。詳細で対象・データ不足・制約を確認してください。','No candidates in this view. Check the full report for scope, insufficient data and limitations.']
