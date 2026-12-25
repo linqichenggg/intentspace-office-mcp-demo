@@ -44,13 +44,13 @@ export function createEquipmentFeedback({ satisfactionRows, spaceRows, sources }
 }
 
 export function feedbackStatus(data) {
-  if (data?.source !== 'enterprise_feedback') return { source:data?.source ?? 'unavailable', records:0 };
+  if (!['enterprise_feedback','synthetic'].includes(data?.source)) return { source:data?.source ?? 'unavailable', records:0 };
   return { source:data.source, version:data.version, source_rows:data.source_rows, records:data.records.length,
     coverage:data.coverage, excluded:data.excluded, sources:data.sources };
 }
 
 export function feedbackSelection(data,input) {
-  if (data?.source !== 'enterprise_feedback') throw new HttpError(503,data?.source === 'error' ? 'equipment_read_error' : 'equipment_unavailable');
+  if (!['enterprise_feedback','synthetic'].includes(data?.source)) throw new HttpError(503,data?.source === 'error' ? 'equipment_read_error' : 'equipment_unavailable');
   const parsed = feedbackPeriod.safeParse({start_date:input.start_date,end_date:input.end_date});
   if (!parsed.success) throw new HttpError(400,'equipment_period');
   if (!data.coverage.start || input.start_date<data.coverage.start || input.end_date>data.coverage.end) throw new HttpError(400,'equipment_period');
@@ -79,7 +79,7 @@ export function registerEquipmentFeedbackTools(server,context) {
   });
 }
 
-export async function runEquipmentFeedbackAgent(client,apiKey,input,{signal,fetchImpl=fetch,checkCurrent=()=>{}}={}) {
+export async function runEquipmentFeedbackAgent(client,apiKey,input,{synthetic=false,signal,fetchImpl=fetch,checkCurrent=()=>{}}={}) {
   // HTTP input and consent have already been validated by the service boundary.
   const {start_date,end_date,model,locale,version}=input;
   const allocationPeriod=input.allocation_period;
@@ -99,7 +99,7 @@ export async function runEquipmentFeedbackAgent(client,apiKey,input,{signal,fetc
       evidence_ids:{type:'array',minItems:1,maxItems:3,items:{type:'string'}},note:{type:'string',pattern:'^[\\s\\S]{1,400}$'}},required:['finding_id','action','evidence_ids','note']}};
     schema.required.push('allocation_items');
   }
-  const instructions=[`You review REAL supplied historical office comments for equipment inspection. Selected dates: ${start_date} to ${end_date}. Write in ${locale==='en'?'English':'Japanese'}.`,
+  const instructions=[`You review ${synthetic?'FICTIONAL simulated':'REAL supplied'} historical office comments for equipment inspection. Selected dates: ${start_date} to ${end_date}. Write in ${locale==='en'?'English':'Japanese'}.`,
     'Choose the read-only MCP tools. Read get_feedback_status and ALL pages of query_equipment_feedback before concluding. These comments include positive feedback and unrelated app complaints. Do not classify using keyword occurrence alone.',
     'Select at most 8 equipment inspection candidates. Connection failures, installation position and cleanliness may justify manual inspection. Independently call get_feedback_evidence for EVERY cited ID. Batch independent evidence calls in ONE response. You have at most 12 responses and 20 tool requests; reserve a response for the final report. Group only the SAME space and issue; do not repeat an ID across cards. Include contradictory or positive evidence in the reason when relevant.',
     'If one comment describes several concerns, use that comment in ONE card only. Combine the inspection explanation or select its main concern; never split the same comment into repeated citations across cards.',
@@ -203,7 +203,7 @@ export async function runEquipmentFeedbackAgent(client,apiKey,input,{signal,fetc
         const summary=allocationPeriod?allocationDraft.summary+(locale==='en'
           ?` Separately reviewed ${read.size} historical comments; ${draft.items.length} equipment inspection candidates. Historical comments do not establish current faults.`
           :` 別期間の履歴コメント${read.size}件を確認し、設備点検候補は${draft.items.length}件です。過去のコメントから現在の故障は断定しません。`):draft.summary;
-        return { source:allocationPeriod?'combined_improvement':'enterprise_feedback',version,period:{start_date,end_date},reviewed_comments:read.size,model,usage,trace,
+        return { source:allocationPeriod?'combined_improvement':synthetic?'synthetic':'enterprise_feedback',version,period:{start_date,end_date},reviewed_comments:read.size,model,usage,trace,
           ...(allocationPeriod?{allocation:{analysis:allocation,draft:{...allocationDraft,model}},allocation_period:allocationPeriod}:{}),
           summary,items:draft.items.map((item,index)=>({...item,id:'inspection-'+index,evidence:item.evidence_ids.map(id=>verified.get(id))})) };
       }
@@ -234,7 +234,7 @@ export async function runEquipmentFeedbackAgent(client,apiKey,input,{signal,fetc
             result=JSON.parse(JSON.stringify(clean(raw.structuredContent),(key,value)=>['category','title','booked_by','participants'].includes(key)?undefined:value));
             errorCode='invalid_scope';
             if(feedbackTool){
-              if(result.meta?.source!=='enterprise_feedback'||result.meta.version!==version||result.meta.period.start_date!==start_date||result.meta.period.end_date!==end_date)throw new Error();
+              if(result.meta?.source!==(synthetic?'synthetic':'enterprise_feedback')||result.meta.version!==version||result.meta.period.start_date!==start_date||result.meta.period.end_date!==end_date)throw new Error();
             }else{
               if(result.meta?.mode!=='synthetic'||result.meta.scope!=='current_workspace')throw new Error();
               if(call.name==='analyze_room_fit'){

@@ -22,6 +22,11 @@
         </nav>
       </div>
     </header>
+    <section id="tourIntro" class="tourIntro" hidden>
+      <div><h2 id="tourTitle"></h2><p id="tourHint"></p></div>
+      <a class="arrivalLink" id="tourStart" href="/?lang=ja&amp;demo=1"></a>
+      <button type="button" id="tourReset" hidden disabled></button>
+    </section>
     <div class="arrivalLayout">
       <section class="wood arrivalMain" aria-labelledby="arrivalHeading">
         <div class="arrivalHeading">
@@ -69,10 +74,11 @@
         <section id="calendarControls" aria-labelledby="sourceHeading">
           <h2 id="sourceHeading">カレンダー</h2>
           <p id="calendarSource">サンプル日程</p>
+          <a id="tourCalendar" class="arrivalLink" hidden></a>
           <button id="connectGoogle" hidden>Google Calendar を接続</button>
           <button id="disconnectGoogle" hidden>接続を解除</button>
           <p id="googleAiControls" hidden>
-            <label><input id="useGoogleAi" type="checkbox" aria-describedby="googleAiHint"> <span id="googleAiLabel">AI で日程を分析</span></label>
+            <label><input id="useGoogleAi" autocomplete="off" type="checkbox" aria-describedby="googleAiHint"> <span id="googleAiLabel">AI で日程を分析</span></label>
             <small id="googleAiHint" style="display:block"></small>
           </p>
         </section>

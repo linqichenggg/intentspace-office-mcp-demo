@@ -120,7 +120,7 @@ async function analyzeEvents({events, pending, snapshot, date, locale, dataset, 
     // Individual activities remain in the calendar. A separate rule finds the first seat window.
     if (interpretation.type === 'desk') interpretation = {...interpretation,type:'focus'};
     const people = modelInterpreted && interpretation.type === 'meeting' ? event.people ?? interpretation.people : event.people;
-    const calendarEntry = {...event,people,title:'Google Calendar'};
+    const calendarEntry = {...event,people,title:event.sample?event.title:'Google Calendar'};
     const result = await calendarProposal(calendarEntry,interpretation,{
       snapshot,events:blocks,today:date,recommend,allowDownsize:true
     });
@@ -186,7 +186,7 @@ async function analyzeEvents({events, pending, snapshot, date, locale, dataset, 
 export function createProactiveService({workspace, google, modelConfig, dataset, calendarAgent, recommend, stored=false}) {
   const runs = new Map();
   let active=workspace.getArrivalRun(), calendarRun=workspace.getCalendarRun();
-  const calendar = async (date,source,signal,includeDescription) => source === 'google'
+  const calendar = async (date,source,signal,includeDescription) => source === 'sample' ? google.readDay(date,signal) : source === 'google'
     ? workspace.applyGoogleCalendarEdits(await google.readDay(date,signal,{includeDescription}))
     : demoCalendar(workspace,date);
 
@@ -200,7 +200,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       dates.push(first.toISOString().slice(0,10));
     }
     const connection=google.status();
-    const entries=connection.connected||connection.reauthorize
+    const entries=google.sample||connection.connected||connection.reauthorize
       ? await google.readDays(dates[0],dates.at(-1),AbortSignal.any([request.signal,AbortSignal.timeout(15000)]))
       : workspace.employeeCalendar().events;
     const active=entries.filter(event=>event.status==='active'&&event.kind!=='workingLocation');
@@ -278,7 +278,8 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     const arrivalStatus = runStatus(seat,'arrival'), calendarStatus = runStatus(room,'calendar');
     const arrival = seat ? {date:seat.date,time:seat.time,source:seat.source,event_id:seat.eventId} : undefined;
     return {
-      clock:{date,time},google:google.status(),deployment:stored?'cloud':'local',
+      clock:{date,time},google:google.status(),
+      ...(google.sample?{sample_schedule:workspace.employeeCalendar().events.filter(e=>e.date===date&&e.status==='active'),sample_revision:snapshot.calendar_revision,swaps:snapshot.room_swaps}:{}),deployment:stored?'cloud':'local',
       status:seat ? arrivalStatus : calendarStatus,arrival,arrival_status:arrivalStatus,calendar_status:calendarStatus,
       error:seat?.error ?? room?.error,arrival_error:seat?.error,calendar_error:room?.error,
       plan_id:(arrivalStatus==='ready' ? seat.planId : null) ?? (calendarStatus==='ready' ? room.planId : null),
@@ -342,7 +343,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     workspace.recordArrival(date,time);
     const next = workspace.snapshot(), connection = google.status();
     const run = {date,time,locale:input.locale,reset:next.reset_generation,eventId:input.event_id,status:'analyzing',
-      source:connection.connected || connection.reauthorize ? 'google' : 'demo',connectionVersion:google.version()};
+      source:google.sample?'sample':connection.connected || connection.reauthorize ? 'google' : 'demo',connectionVersion:google.version()};
     active = run;
     runs.set(input.event_id,run);
     if (runs.size > 30) runs.delete(runs.keys().next().value);
@@ -385,7 +386,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
   }
 
   async function checkCalendar({locale,date:requested,page,model}, signal, googleAi, requestModelConfig, force, useDemo) {
-    if (!google.status().connected) {
+    if (!google.sample && !google.status().connected) {
       if (force) throw new HttpError(401,'google_authorization');
       return false;
     }
@@ -408,7 +409,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       assertCurrent(previous,snapshot,'calendar');
       assertCurrent(seat,snapshot,'arrival');
       const desk=runCards(seat,'ready','desk',snapshot)[0];
-      if (seat.source!=='google') {
+      if (seat.source!=='google' && seat.source!=='sample') {
         if (desk?.status!=='confirmed') {
           seat.status='stale';
           seatChanged=true;
@@ -443,7 +444,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
         previous.fingerprint === fingerprint && previous.editRevision === editRevision &&
         previous.googleAi === googleAi && previous.eligibleCount===eligible.length) return seatChanged;
 
-    const run = {date,anchor,analysisScope,page:index,availability:roomAvailability(snapshot,date),notices,eligibleCount:eligible.length,time,reset:snapshot.reset_generation,source:'google',connectionVersion,status:'analyzing',
+    const run = {date,anchor,analysisScope,page:index,availability:roomAvailability(snapshot,date),notices,eligibleCount:eligible.length,time,reset:snapshot.reset_generation,source:google.sample?'sample':'google',connectionVersion,status:'analyzing',
       googleAi,includeDescription,fingerprint,editRevision};
     calendarRun = run;
     const checkCurrent = () => assertCurrent(run,snapshot,'calendar');

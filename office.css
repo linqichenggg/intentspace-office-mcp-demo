@@ -460,3 +460,65 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
 .swapImpact{font-size:12px;white-space:pre-line}
 .swapImpact::first-line{font-weight:700;color:var(--leaf)}
 @media(max-width:600px){.swapImpact{font-size:11px;padding:6px 9px}}
+
+/* The QR destination stays unchanged. The visitor workspace has its own navigation. */
+.tourIntro{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#1f3931;border:1px solid #82b78e85;border-radius:7px;margin-bottom:18px;padding:16px 20px}
+.tourIntro>div{flex:1 1 300px}
+.tourIntro h2{color:#e8f5c4;font-size:19px;margin:0 0 4px}
+.tourIntro p{margin:0;color:#d8e7d2;font-size:14px;line-height:1.6}
+#tourStart{font-weight:700;color:#233920;background:var(--leaf);border-color:var(--leaf);min-height:44px}
+.visitor #tourStart{background:transparent;color:var(--paper);border-color:#b4c7b688}
+#tourCalendar{margin-top:10px;width:100%;text-align:center}
+#tourReset,.tourChange{min-height:44px}
+.tourChange{background:#23463d;border:1px solid var(--leaf);color:#eaffc5;font-weight:700}
+.tourIntro[hidden],#tourCalendar[hidden],#tourReset[hidden],#visitorReset[hidden],#sampleInvite[hidden]{display:none}
+#visitorReset{font-size:12px;padding:3px 9px;white-space:nowrap;align-self:stretch}
+.arrivalHome .arrivalHeader{flex-wrap:wrap}
+.arrivalNavigation{min-width:0}
+.arrivalMain,.arrivalControls,.arrivalCardActions{min-width:0}
+.arrivalCardActions label,.arrivalCardActions select{max-width:100%}
+@media(max-width:760px){
+  .arrivalShell{padding:12px 10px 30px}
+  .arrivalHome .arrivalHeader{gap:9px;margin-bottom:12px;padding:11px}
+  .arrivalNavigation{justify-content:flex-start;gap:6px;width:100%}
+  .arrivalModes,.arrivalActions{width:100%;display:flex;flex-wrap:wrap}
+  .arrivalLink{flex:1 1 auto;padding-inline:8px;font-size:12px}
+  .tourIntro{padding:13px;gap:9px;margin-bottom:12px}
+  .tourIntro p{font-size:13px}
+  .tourIntro>div{flex-basis:100%}
+  .visitor #tourStart,#tourReset{flex:1 1 auto}
+  .visitor .arrivalLayout{grid-template-columns:minmax(0,1fr);gap:12px}
+  .visitor .arrivalControls{grid-row:1;display:flex;flex-direction:column;padding:14px;gap:12px}
+  .visitor .arrivalControls #calendarControls{order:2;border-top:1px solid #dbc39645;padding-top:10px}
+  .visitor #calendarControls h2,.visitor #calendarSource{display:none}
+  .visitor .arrivalControls section+section{margin:0;padding:0;border:0}
+  .visitor .arrivalControls #tourCalendar{margin:0}
+  .visitor #simulationHeading{float:left}
+  .visitor #clockLabel{margin:0;text-align:right}
+  .visitor #simulateArrival{min-height:46px}
+  #visitorReset{font-size:10px;padding:2px 6px;max-width:none}
+}
+
+#googleAiControls input[type=checkbox]{width:16px;height:16px;vertical-align:middle}
+@media(max-width:600px){
+  .adminMain>.sectionTitle,.adminMain>.sectionTitle>.row{flex-wrap:wrap;gap:5px}
+  .adminMain>.sectionTitle h2{white-space:nowrap}
+}
+
+#googleAiControls label{display:flex;gap:6px;align-items:center}
+#reviewTools{flex-wrap:wrap;font-size:12px}
+/* Keep form actions and results reachable when the on-screen keyboard or
+   a short display leaves little space below the filters. */
+@media(max-width:900px),(max-height:720px){
+  .adminMain,.planPane,.agendaPane{overflow-y:auto;overscroll-behavior:contain}
+  .adminMain>*,.planPane>*{flex-shrink:0}
+  .adminMain .adminResults{min-height:220px;flex-shrink:0}
+  .adminMain .adminResults:has(.replayBoard,.suggestionBoard,.insightBoard){min-height:390px}
+  .adminMain .tableBox{overflow:auto}
+  .planPane .planForm{flex-shrink:0;min-height:max-content}
+  .planPane .planForm textarea{min-height:82px}
+}
+@media(max-width:365px){
+  .appHeader .brand span:last-child{display:none}
+  .roleSwitch a{white-space:nowrap}
+}

@@ -4,6 +4,7 @@ import categories from './demo-data/reservations_classified_mapping.csv';
 import { createDataset } from './queries.js';
 import { handleCloudRequest, withCloudDemoAi } from './cloud-api.js';
 import { createDemoAiLedger, demoAiTokensUsed } from './llm.js';
+import { isVisitor, visitorRequest } from './visitor.js';
 import { DurableObject } from 'cloudflare:workers';
 import { handleStoredOfficeRequest } from './office-service.js';
 import { errorResponse } from './http-utils.js';
@@ -46,15 +47,16 @@ export class OfficeWorkspace extends DurableObject {
     };
     try{
       const url=new URL(request.url);
-      if(isArrivalReplayPath(url.pathname))return await this.arrivalReplay(request);
-      const google=this.calendarFor(url.origin);
+      if(!isVisitor(request)&&isArrivalReplayPath(url.pathname))return await this.arrivalReplay(request);
+      const google=isVisitor(request)?null:this.calendarFor(url.origin);
       if(url.pathname==='/oauth/google/callback')return await google.callback(request);
       const authorized=await withCloudDemoAi(request,this.env);
-      const response=await handleStoredOfficeRequest(authorized,{load,commit:(expected,state)=>this.ctx.storage.transactionSync(()=>{
+      const storage={load,commit:(expected,state)=>this.ctx.storage.transactionSync(()=>{
         if((load()?.version??0)!==expected)return false;
         this.ctx.storage.sql.exec('INSERT INTO workspace(id,version,body) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,body=excluded.body',expected+1,JSON.stringify(state));
         return true;
-      })},{
+      })};
+      const response=isVisitor(request)?await visitorRequest(authorized,storage):await handleStoredOfficeRequest(authorized,storage,{
         withDemoHistory:true,proactiveGoogle:google,storedProactive:true
       });
       const tokens=demoAiTokensUsed(authorized);

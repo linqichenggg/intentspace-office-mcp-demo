@@ -8,7 +8,7 @@
     "start:frontend": "node build-assets.js --serve",
     "start:backend": "node web.js --backend-only",
     "mcp": "node server.js",
-    "test": "node --test test.js integration.test.js office.test.js day-plan.test.js meeting-state.test.js insights.test.js replay.test.js",
+    "test": "node --test test.js integration.test.js office.test.js day-plan.test.js meeting-state.test.js insights.test.js replay.test.js visitor.test.js",
     "build": "node build-assets.js",
     "dev:cloud": "wrangler dev --port 4181",
     "deploy": "wrangler deploy",

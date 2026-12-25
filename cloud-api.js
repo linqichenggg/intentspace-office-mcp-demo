@@ -26,12 +26,14 @@ export async function withCloudDemoAi(request, env) {
   },{cloud:true});
 }
 
-async function cloudOfficeRequest(request,env){
+export async function cloudOfficeRequest(request,env){
   const url=new URL(request.url);
   if(!env.OFFICE_WORKSPACES)throw new HttpError(503,'workspace_unavailable');
+  const visitor=request.headers.get('X-IntentSpace-Mode')==='visitor';
+  const cookieName=visitor?'__Host-intentspace-visitor':workspaceCookie;
   const cookies=request.headers.get('Cookie')??'';
-  const matches=cookies.split(';').map(s=>s.trim()).filter(s=>s.startsWith(workspaceCookie+'='));
-  let token=matches.length===1?matches[0].slice(workspaceCookie.length+1):'';
+  const matches=cookies.split(';').map(s=>s.trim()).filter(s=>s.startsWith(cookieName+'='));
+  let token=matches.length===1?matches[0].slice(cookieName.length+1):'';
   const fresh=!workspaceToken.test(token);
   if(fresh){
     if(!['/api/office/workspace','/api/office/proactive',arrivalReplayPath].includes(url.pathname)||request.method!=='GET')throw new HttpError(401,'workspace_required');
@@ -39,13 +41,13 @@ async function cloudOfficeRequest(request,env){
   }
   // Finish the bounded inbound stream before a DO can reject without reading it.
   const forwarded=request.body?new Request(request,{body:await readRequestBody(request)}):request;
-  const response=await env.OFFICE_WORKSPACES.getByName(token).fetch(forwarded);
+  const response=await env.OFFICE_WORKSPACES.getByName(visitor?'visitor:'+token:token).fetch(forwarded);
   const headers=new Headers(response.headers);
   const connecting=url.pathname==='/api/office/proactive/google/connect'&&response.ok;
   const returned=url.pathname==='/oauth/google/callback'&&response.status===303;
   if((fresh&&response.ok)||connecting||returned){
     // The browser returns from Google in a top-level GET. Keep the same workspace in that redirect.
-    headers.append('Set-Cookie',`${workspaceCookie}=${token}; Path=/; Secure; HttpOnly; SameSite=${connecting?'Lax':'Strict'}; Max-Age=604800`);
+    headers.append('Set-Cookie',`${cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=${connecting?'Lax':'Strict'}; Max-Age=604800`);
   }
   headers.set('Cache-Control','no-store');
   headers.set('Referrer-Policy','no-referrer');

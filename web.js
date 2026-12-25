@@ -8,7 +8,8 @@ import { answerQuestion, readApiKey, parseLocalApiConfig, withLocalApiKey, withD
 import { assertSameOrigin, readJson, json, HttpError, errorResponse, loopbackHttpOrigin } from './http-utils.js';
 import { withMcpClient, handleReadOnlyMcp } from './mcp-client.js';
 import { data } from './data.js';
-import { handleReviewDemo } from './cloud-api.js';
+import { isVisitor, visitorRequest } from './visitor.js';
+import { handleReviewDemo, cloudOfficeRequest } from './cloud-api.js';
 import { createOfficeService, officeRooms } from './office-service.js';
 import { createHistoricalDemoState } from './meeting-state.js';
 import { parse } from 'csv-parse/sync';
@@ -131,6 +132,20 @@ function sendResponse(res,response) {
   stream.pipe(res);
 }
 
+// Loopback preview uses the same isolated visitor protocol as the Worker.
+const visitorSessions=new Map();
+const previewVisitors={OFFICE_WORKSPACES:{getByName(name){
+  return {fetch:async request=>{
+    const storage={load:()=>visitorSessions.get(name),commit:(expected,state)=>{
+      if((visitorSessions.get(name)?.version??0)!==expected)return false;
+      visitorSessions.set(name,{version:expected+1,state});
+      if(visitorSessions.size>100)visitorSessions.delete(visitorSessions.keys().next().value);
+      return true;
+    }};
+    await withDemoApiKey(request,loadDemoCredential);
+    return visitorRequest(request,storage);
+  }};
+}}};
 const server = createServer(async (req,res) => {
   const controller = new AbortController();
   req.on('aborted', () => controller.abort());
@@ -158,10 +173,15 @@ const server = createServer(async (req,res) => {
     }
     if(url.pathname==='/api/office/config'&&req.method==='GET'){
       assertSameOrigin(incoming());
-      sendResponse(res,json(await officeConfigMetadata()));return;
+      const metadata=await officeConfigMetadata();
+      sendResponse(res,json(isVisitor(incoming())?{local_key_available:false,demo_ai:metadata.demo_ai}:metadata));return;
     }
     if(url.pathname.startsWith('/api/office/')){
       const input=incoming();
+      if(isVisitor(input)){
+        assertSameOrigin(input);
+        sendResponse(res,await cloudOfficeRequest(input,previewVisitors));return;
+      }
       if (isArrivalReplayPath(url.pathname)) {
         const replay = await loadArrivalReplay();
         sendResponse(res,await replay(input));return;

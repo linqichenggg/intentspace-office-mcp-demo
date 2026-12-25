@@ -111,7 +111,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
   const todayOnly=Boolean(proactiveGoogle);
   const adminFeatures={
     replay:Boolean(replayData?.summary().busiest),
-    comfort:comfortSummary?.source==='enterprise_sample'
+    comfort:['enterprise_sample','synthetic'].includes(comfortSummary?.source)
   };
   const recommendCalendar=(need,bookings,today)=>recommendOfficeRooms(need,bookings,today,{includeSeeded:false});
   const recommendWorkspace=(need,bookings,today)=>{
@@ -142,7 +142,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
       if (!storedProactive&&!['127.0.0.1','localhost','[::1]'].includes(new URL(request.url).hostname)) throw new HttpError(403,'local_key_origin');
       return proactive(request);
     }
-    // Local-only replay of the supplied enterprise sample. The public Worker never has replayData.
+    // Public visitor replay is derived exclusively from simulated history.
     if(path==='/api/office/replay'){
       if(request.method!=='GET')throw new HttpError(405,'method');
       return json(replayData?replayData.summary():{source:'unavailable',local_only:true});
@@ -154,7 +154,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
       if([...params.keys()].some(key=>key!=='date')||!dateSchema.safeParse(params.get('date')).success)throw new HttpError(400,'replay_date');
       const day=replayData.day(params.get('date'));
       if(!day)throw new HttpError(404,'replay_date');
-      return json({source:'enterprise_sample',local_only:true,...day});
+      return json({source:replayData.summary().source,local_only:replayData.summary().local_only,...day});
     }
     if(path==='/api/office/insights'&&workspace.insights){
       if(request.method!=='GET')throw new HttpError(405,'method');
@@ -185,7 +185,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
       const offset=Number(params.offset??0),limit=Number(params.limit??10);
       if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>10||Object.keys(params).some(key=>!['start_date','end_date','offset','limit'].includes(key)))throw new HttpError(400,'equipment_period');
       const rows=feedbackSelection(equipmentData,input);
-      return json({source:'enterprise_feedback',version:equipmentData.version,period:input,total:rows.length,items:rows.slice(offset,offset+limit)});
+      return json({source:equipmentData.source,version:equipmentData.version,period:input,total:rows.length,items:rows.slice(offset,offset+limit)});
     }
     if(path==='/api/office/equipment/analyze'){
       if(request.method!=='POST')throw new HttpError(405,'method');
@@ -196,7 +196,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
       if(input.version!==equipmentData.version)throw new HttpError(409,'equipment_changed');
       if(rows.length>200)throw new HttpError(422,'equipment_narrow_period');
       try{return await withMcpClient({equipmentFeedback:{data:equipmentData,period:{start_date:input.start_date,end_date:input.end_date}}},async client=>
-        json(await equipmentAgent(client,key,input,{signal:AbortSignal.any([request.signal,AbortSignal.timeout(110000)])})));}
+        json(await equipmentAgent(client,key,input,{synthetic:equipmentData.source==='synthetic',signal:AbortSignal.any([request.signal,AbortSignal.timeout(110000)])})));}
       catch(error){if(error.name==='TimeoutError')throw new HttpError(504,'agent_timeout');throw error;}
     }
     if(path==='/api/office/comfort'&&request.method==='GET')return json(comfortSummary??{source:'unavailable',items:[],mapped_to_demo_seats:false});
@@ -358,7 +358,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
         if(combined&&(input.allocation_period.start_date>input.allocation_period.end_date||input.allocation_period.start_date<dataset.coverage.start||input.allocation_period.end_date>dataset.coverage.end))throw new HttpError(400,'invalid_window');
         dataset.equipmentFeedback={data:equipmentData,period:{start_date:input.start_date,end_date:input.end_date}};
         try{return await withMcpClient(dataset,async client=>{
-          const result=await equipmentAgent(client,key,input,{signal:AbortSignal.any([request.signal,AbortSignal.timeout(110000)]),checkCurrent});
+          const result=await equipmentAgent(client,key,input,{synthetic:equipmentData.source==='synthetic',signal:AbortSignal.any([request.signal,AbortSignal.timeout(110000)]),checkCurrent});
           checkCurrent();return json({...result,scope:input.scope,revision:snapshot.revision,instance_id:snapshot.instance_id});
         });}catch(error){if(error.name==='TimeoutError')throw new HttpError(504,'agent_timeout');throw error;}
       }
@@ -418,6 +418,14 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
         }
         if(input.distinct===true){distinctIndex=previous.proposals.findIndex(p=>p.id===input.proposal_id);plan.activities[distinctIndex].existing_id=null;}
         parser='edited';
+      }else if(proactiveGoogle?.sample && parser==='preset'){
+        // Structured choices are already unambiguous. No model or API key needed.
+        const desk=input.kind==='desk';
+        if(!desk && (input.kind!=='meeting'||!Number.isInteger(input.people)||input.people<2))throw new HttpError(400,'invalid_plan');
+        if(!Number.isInteger(input.duration))throw new HttpError(400,'invalid_plan');
+        plan={activities:[{type:input.kind,title:locale==='en'?(desk?'Focus':'Meeting'):(desk?'集中作業':'打ち合わせ'),
+          date:today,time:null,window_start:'09:00',window_end:'18:00',duration:input.duration,people:desk?1:input.people,
+          features:desk?['quiet']:[],participants:[],existing_id:null,unclear:[]}],questions:[]};
       }else{
         if(typeof input.message!=='string'||!input.message.trim()||input.message.length>4000)throw new HttpError(400,'input_length');
         if(parser!=='gpt'&&parser!==undefined)throw new HttpError(400,'ai_required');
@@ -520,6 +528,7 @@ export async function handleStoredOfficeRequest(request,storage,{now=()=>new Dat
   // Only the workspace load initializes the demo batch; MCP and Agent reads stay read-only.
   const initialized=withDemoHistory&&(path==='/api/office/workspace'||path===proactive)&&workspace.initializeDemoHistory();
   const before=workspace.currentRevision();
+  if(options.visitorCalendar)options.proactiveGoogle=options.visitorCalendar(workspace);
   const service=createOfficeService({...options,now,workspace});
   const response=await service(request);
   if(response.ok&&path==='/api/office/improvements'&&(storage.load()?.version??0)!==(saved?.version??0))throw new HttpError(409,'state_changed');

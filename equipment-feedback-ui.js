@@ -67,12 +67,12 @@ export function createEquipmentFeedbackUI({document,api,perform,getText,getLocal
     $('improvementOptions').textContent=t(settingsExpanded?'improvementBackToReport':'improvementOptions');
     $('improvementOptions').setAttribute('aria-expanded',String(settingsExpanded));
     $('improvementOptions').disabled=isBusy();
-    const ready=source?.source==='enterprise_feedback' && source.records>0;
+    const ready=['enterprise_feedback','synthetic'].includes(source?.source) && source.records>0;
     const isStale=stale();if(isStale&&!wasStale)clearEvidence();wasStale=isStale;
     $('adminDescription').textContent=t('improvementUnifiedDescription');
     $('equipmentAnalyze').textContent=t(running?'improvementRunning':'improvementAnalyze');
     for(const id of ['equipmentStart','equipmentEnd','equipmentPreview','equipmentConsent','equipmentAnalyze'])$(id).disabled=isBusy()||!ready;
-    const unavailable=source?.source==='enterprise_feedback'?'equipmentNoComments':source?.source==='error'?'equipment_read_error':'equipment_unavailable';
+    const unavailable=['enterprise_feedback','synthetic'].includes(source?.source)?'equipmentNoComments':source?.source==='error'?'equipment_read_error':'equipment_unavailable';
     $('equipmentRunStatus').textContent=t(running?'equipmentWorking':ready?'equipmentSendNotice':unavailable);
     const metrics=ready?[[t('equipmentSourceRows'),source.source_rows],[t('equipmentComments'),source.records],
       ...(report?[[t('equipmentRead'),report.reviewed_comments],[t('improvementUnifiedCandidates'),allCards().length]]:[])]:[];
@@ -121,7 +121,7 @@ export function createEquipmentFeedbackUI({document,api,perform,getText,getLocal
       if(!$('equipmentEnd').value)$('equipmentEnd').value=result.coverage.end;
     }
     render();
-    if(result.source==='enterprise_feedback' && result.records)await browse();
+    if(['enterprise_feedback','synthetic'].includes(result.source) && result.records)await browse();
   }
   async function browse(nextPage=0){
     const current=++generation,scope=period();

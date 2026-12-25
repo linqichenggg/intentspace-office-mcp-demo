@@ -44,6 +44,7 @@ export class ApiSession {
   // The next workspace document consumes the handoff once. The active Key stays in memory.
   transferTo(url, browser = window) {
     if ((!this.#key && !this.#demo) || url.origin !== browser.location.origin || !workspacePages.has(url.pathname)) return;
+    if(new URLSearchParams(browser.location.search).get('demo')!==url.searchParams.get('demo'))return;
     browser.name = handoffPrefix+JSON.stringify({destination:url.pathname+url.search,expires:Date.now()+30000,
       key:this.#key,model:this.#model,demo:this.#demo});
   }
@@ -165,3 +166,26 @@ export class ReviewComparison {
 
   clear() { this.#previous = null; }
 }
+
+// The signed-in workspace and the poster demo never share write requests.
+// Only keep a round identifier in page memory. A reset invalidates open tabs.
+let visitorRound;
+export async function visitorFetch(path,options={}){
+  const headers=new Headers(options.headers);
+  headers.set('X-IntentSpace-Mode','visitor');
+  if(visitorRound)headers.set('X-Visitor-Round',visitorRound);
+  const response=await fetch(path,{...options,headers});
+  const round=response.headers.get('X-Visitor-Round');
+  if(response.ok && path!=='/api/office/config'){
+    if(!round)throw new Error('state_changed');
+    if(visitorRound && round!==visitorRound && path!=='/api/office/workspace/demo/reset'){
+      location.reload();
+      throw new Error('state_changed');
+    }
+    visitorRound=round;
+  }
+  return response;
+}
+export const visitorResetText=en=>en
+  ?'Reset this browser’s demo to 09:00? Sample meetings, bookings, feedback, admin decisions and replay will restart. Your regular workspace, Google Calendar and other visitors are unaffected. AI quota is not restored.'
+  :'このブラウザーの体験を今日の9時からやり直します。予定・予約・好み・管理者の判断・入室ログ再生が初期状態に戻ります。通常画面、Google カレンダー、他の方の体験には影響しません。AI 利用枠は戻りません。';

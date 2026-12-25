@@ -1,5 +1,4 @@
-// "Real-day replay": the supplied Bitkey reservation sample played back on the meeting-room floor.
-// Local only; the public deployment answers {source:'unavailable'} and this screen says so.
+// Replays local history or the explicitly labelled visitor sample.
 import { renderFloorWithPins } from './insights-ui.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -84,7 +83,7 @@ function replaySideBody(mode, summary, day, minute, t, locale) {
 }
 
 export function renderReplayShell(summary, date, minute, mode, t, locale) {
-  if (!summary || summary.source !== 'enterprise_sample') return '<div class="replayUnavailable"><h3>' + esc(t('replayUnavailableTitle')) + '</h3><p>' + esc(t('replayUnavailable')) + '</p></div>';
+  if (!summary || !['enterprise_sample','synthetic'].includes(summary.source)) return '<div class="replayUnavailable"><h3>' + esc(t('replayUnavailableTitle')) + '</h3><p>' + esc(t('replayUnavailable')) + '</p></div>';
   const options = summary.days.map(d => '<option value="' + esc(d.date) + '"' + (d.date === date ? ' selected' : '') + '>'
     + esc(dayLabel(d.date, d.weekday, locale) + ' ' + fill(t('replayDayOption'), { used: d.used }) + (d.date === summary.busiest ? ' ★' : '')) + '</option>').join('');
   return '<div class="replayBoard">'
@@ -101,7 +100,7 @@ export function createReplayUI({ document, api, perform, getText, getLocale, isA
   const $ = id => document.getElementById(id), t = key => getText()(key);
   let summary = null, day = null, date = null, minute = 10 * 60, mode = 'day', timer = null;
   function metrics() {
-    if (!summary || summary.source !== 'enterprise_sample') return [];
+    if (!summary || !['enterprise_sample','synthetic'].includes(summary.source)) return [];
     if (mode === 'trend') { const tr = summary.trend; return [[t('replayMetricUsed3m'), tr.used.toLocaleString()], [t('replayMetricSmall'), tr.small_percent + '%'], [t('replayMetricFree'), tr.free_checked ? tr.free_percent + '%' : '—']]; }
     const s = dayStats(day);
     return [[t('replayMetricDayUsed'), s.used], [t('replayMetricPeak'), s.peak], [t('replayMetricDaySmall'), s.big ? Math.round(s.small / s.big * 100) + '%' : '—']];
@@ -123,13 +122,13 @@ export function createReplayUI({ document, api, perform, getText, getLocale, isA
     if (!isActive()) return;
     $('adminResults').innerHTML = renderReplayShell(summary, date, minute, mode, t, getLocale());
     setPager?.(1);
-    if (summary?.source === 'enterprise_sample' && day) renderFrame(); else renderMetrics();
+    if (['enterprise_sample','synthetic'].includes(summary?.source) && day) renderFrame(); else renderMetrics();
   }
   async function loadDay(next) { day = await api('replay/day?date=' + encodeURIComponent(next)); date = next; minute = peakMinute(day); }
   async function load() {
     stop();
     summary = await api('replay');
-    if (summary.source === 'enterprise_sample' && summary.busiest) await loadDay(date && summary.days.some(d => d.date === date) ? date : summary.busiest);
+    if (['enterprise_sample','synthetic'].includes(summary.source) && summary.busiest) await loadDay(date && summary.days.some(d => d.date === date) ? date : summary.busiest);
     render();
   }
   function stop() { if (timer) { clearIntervalFn(timer); timer = null; } if ($('replayPlay')) $('replayPlay').textContent = t('replayPlay'); }
