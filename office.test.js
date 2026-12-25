@@ -797,6 +797,7 @@ async function employeeUi({dayParser,answerer,calendarAgent,calendarFault,proact
       const classes=new Set();this.classList={toggle(name,force){if(force??!classes.has(name))classes.add(name);else classes.delete(name);},contains:name=>classes.has(name)};const styles=new Map();this.style={getPropertyValue:k=>styles.get(k),setProperty:(k,v)=>styles.set(k,v)};}
     addEventListener(type,callback){(this.events[type]??=[]).push(callback);}
     setAttribute(name,value){this.attributes[name]=value;}
+    removeAttribute(name){delete this.attributes[name];}
     hasAttribute(name){return Object.hasOwn(this.attributes,name);}
     closest(){return this;}
     getBoundingClientRect(){return {left:0,top:0};}
@@ -2456,7 +2457,11 @@ test('デモAI画面：Key不要で選べて社員・管理者で共有し、残
       assert.equal(JSON.parse(outbound.body).tools,undefined);
       return Response.json({usage:{total_tokens:5600},output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(modelOutput)}]}]});
     }})});
+  assert.equal(ui.get('keyBadge').textContent,'Using Demo AI');
+  assert.equal(requests,0);
   await ui.tab('openSettings');
+  assert.equal(ui.get('useDemoAi').disabled,true);
+  await ui.tab('clearKey');
   assert.equal(ui.get('useDemoAi').disabled,false);
   assert.match(ui.get('demoAiQuota').textContent,/1,000,000 tokens\/day/);
   await ui.tab('useDemoAi');assert.equal(requests,0);
@@ -3391,7 +3396,7 @@ test('Google日程の画面：対象の編集を直接開き、月表示とホ�
   assert.equal(ui.get('calendarFormat').value,'in_person');
   await ui.tab('calendarToHome');
   assert.equal(ui.location.pathname,'/');
-  assert.equal(ui.location.search,'?lang=en');
+  assert.equal(ui.location.search,'?lang=en&mode=normal');
 });
 
 test('Google Calendar OAuth：state と PKCE、バックグラウンド用更新、JST 当日のイベント取得',async()=>{

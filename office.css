@@ -466,8 +466,6 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
 .tourIntro>div{flex:1 1 300px}
 .tourIntro h2{color:#e8f5c4;font-size:19px;margin:0 0 4px}
 .tourIntro p{margin:0;color:#d8e7d2;font-size:14px;line-height:1.6}
-#tourStart{font-weight:700;color:#233920;background:var(--leaf);border-color:var(--leaf);min-height:44px}
-.visitor #tourStart{background:transparent;color:var(--paper);border-color:#b4c7b688}
 #tourCalendar{margin-top:10px;width:100%;text-align:center}
 #tourReset,.tourChange{min-height:44px}
 .tourChange{background:#23463d;border:1px solid var(--leaf);color:#eaffc5;font-weight:700}
@@ -486,7 +484,7 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
   .tourIntro{padding:13px;gap:9px;margin-bottom:12px}
   .tourIntro p{font-size:13px}
   .tourIntro>div{flex-basis:100%}
-  .visitor #tourStart,#tourReset{flex:1 1 auto}
+  #tourReset{flex:1 1 auto}
   .visitor .arrivalLayout{grid-template-columns:minmax(0,1fr);gap:12px}
   .visitor .arrivalControls{grid-row:1;display:flex;flex-direction:column;padding:14px;gap:12px}
   .visitor .arrivalControls #calendarControls{order:2;border-top:1px solid #dbc39645;padding-top:10px}

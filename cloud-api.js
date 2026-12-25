@@ -87,7 +87,7 @@ export async function handleCloudRequest(request, env, data) {
           const response=await cloudOfficeRequest(request,env);
           if(response.status===303)return response;
         }catch(error){if(!(error instanceof HttpError))throw error;}
-        return new Response(null,{status:303,headers:{Location:'/?google=error','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+        return new Response(null,{status:303,headers:{Location:'/?lang=ja&mode=normal&google=error','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
       }
       if (url.pathname.startsWith('/api/office/')) return await cloudOfficeRequest(request,env);
       if (request.method === 'GET' && url.pathname === '/api/review-demo') return await handleReviewDemo(request);

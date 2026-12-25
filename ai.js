@@ -3,6 +3,9 @@ import { errorKey, translator } from './ui-i18n.js';
 
 const $ = id => document.getElementById(id);
 const session = new ApiSession();
+const params=new URLSearchParams(location.search);
+const language=params.get('lang')==='en'?'en':'ja';
+document.querySelector('.brand').href='/?lang='+language+(params.get('demo')==='1'?'&demo=1':'&mode=normal');
 let aiEnabled = false;
 let generation = 0;
 
@@ -136,6 +139,7 @@ try {
     : '企業サンプルを表示中です。外部 AI への送信は無効です。公開版または架空データで起動した環境で利用してください。';
   $('saveKey').disabled = !aiEnabled;
   const demoAi = config.demo_ai;
+  if (aiEnabled) session.selectDefaultAi(demoAi);
   if (aiEnabled && demoAi?.configured) {
     $('historyDemoAi').hidden = false;
     $('useHistoryDemoAi').disabled = !demoAi.available;

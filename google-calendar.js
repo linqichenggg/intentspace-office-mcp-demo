@@ -188,7 +188,7 @@ export function createGoogleCalendar({clientId, clientSecret, redirectUri, fetch
       pending = undefined;
       persist();
       const version = connectionVersion;
-      const home=attempt.locale==='en'?'/?lang=en&':'/?';
+      const home='/?lang='+(attempt.locale==='en'?'en':'ja')+'&mode=normal&';
       let location = home+'google=error';
       if (params.get('code') && !params.has('error')) {
         try {

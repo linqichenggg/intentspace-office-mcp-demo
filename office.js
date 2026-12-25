@@ -14,7 +14,7 @@ if(apiSession.source==='page')$('model').value=apiSession.model;
 const comparison = new ReviewComparison();
 const demoComparison = new ReviewComparison();
 const visitor=new URLSearchParams(location.search).get('demo')==='1';
-const suffix=visitor?'&demo=1':'';
+const suffix=visitor?'&demo=1':'&mode=normal';
 // Review steps use a public, stateless dataset outside the workspace.
 const requestOffice=(path,options)=>visitor && path.startsWith('/api/office/')?visitorFetch(path,options):fetch(path,options);
 let locale = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'ja';
@@ -331,6 +331,7 @@ function setupLanguage() {
   for(const key of ['simulation','boundary','adminWriteBoundary',...Object.keys(labels)])document.querySelectorAll('[data-i18n="'+key+'"]').forEach(el=>{el.textContent=t(key);});
   document.title='IntentSpace / '+t(admin?'admin':'employee');
   $('homeLink').href='/?lang='+locale+suffix;
+  $('historyHelpLink').href='/history?lang='+locale+suffix;
   $('employeeLink').href='/office.html?lang='+locale+suffix;$('adminLink').href='/admin?lang='+locale+suffix;
   document.querySelector('.brand').href='/office.html?lang='+locale+suffix;
   document.querySelector('.skip').href=admin?'#adminTitle':'#intent';
@@ -877,7 +878,7 @@ async function loadLocalSettings(initial=false){
   localKeyCheck='ready';
   apiSession.configureLocal({available:config.local_key_available===true,model:config.local_model});
   demoAi=config.demo_ai??null;
-  if(visitor&&initial===true&&!apiSession.configured&&demoAi?.configured&&demoAi.available)apiSession.configureDemo();
+  if(initial===true)apiSession.selectDefaultAi(demoAi);
   $('localKeyControls').hidden=config.local_model===undefined;
   if(apiSession.source!=='page')$('model').value=apiSession.model;
   setupLanguage();
@@ -1415,11 +1416,11 @@ insightsUI=createInsightsUI({document,api,perform,getText:()=>t,getLocale:()=>lo
   onInvestigate:period=>{equipmentUI?.leave();$('improvementScope').value='allocation';$('improvementStart').value=period.start_date;$('improvementEnd').value=period.end_date;
     return selectAdminView('improvements');}});
 if(!$('improvementScope').value)$('improvementScope').value='allocation';
-// A fast tap on a slow network must never submit without the current round.
-const visitorPanel=visitor?document.querySelector('.workbench'):null;
-if(visitorPanel){
-  visitorPanel.inert=true;
-  visitorPanel.setAttribute('aria-busy','true');
+// Wait for the AI settings and workspace before allowing the first request.
+const workbench=document.querySelector('.workbench');
+if(workbench){
+  workbench.inert=true;
+  workbench.setAttribute('aria-busy','true');
   notice={key:'busy',error:false};
 }
 setupLanguage();
@@ -1427,10 +1428,10 @@ try{
   try{await loadLocalSettings(true);}catch(error){showError(error);}
   try{await sync();}
   finally{
-    if(visitorPanel){
-      visitorPanel.inert=false;
-      visitorPanel.removeAttribute('aria-busy');
-      $('visitorReset').disabled=!workspace;
+    if(workbench){
+      workbench.inert=false;
+      workbench.removeAttribute('aria-busy');
+      if(visitor)$('visitorReset').disabled=!workspace;
       if(workspace&&!notice.error)tell(admin?'adminReady':'ready');
     }
   }

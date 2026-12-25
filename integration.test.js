@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { withMcpClient } from './mcp-client.js';
 import { answerQuestion, readApiKey, validateChat, runOfficeImprovementAgent,parseLocalApiConfig,withLocalApiKey,
   createDemoAiLedger,demoQuotaDay,demoAiTokensUsed,requestModel } from './llm.js';
-import { ApiSession, DEMO_AI_MODEL, ReviewComparison, compareReviewSnapshots } from './session.js';
+import { ApiSession, DEMO_AI_MODEL, isVisitorPage, ReviewComparison, compareReviewSnapshots } from './session.js';
 import { handleCloudRequest, withCloudDemoAi } from './cloud-api.js';
 import { createGoogleCalendar, encryptedGoogleStorage } from './google-calendar.js';
 import { HttpError, readJson, errorResponse } from './http-utils.js';
@@ -399,6 +399,44 @@ test('未利用ルール：無効な閾値と日付をMCPが拒否する', async
   });
 });
 
+test('The poster goes straight to the visitor workspace and key handoffs cannot cross modes',()=>{
+  const page=path=>new URL(path,'https://demo.test');
+  for(const path of ['/','/?lang=ja','/home.html?lang=en','/?lang=ja&demo=1','/admin?demo=1']){
+    assert.equal(isVisitorPage(page(path)),true,path);
+  }
+  for(const path of ['/office.html','/admin','/?lang=ja&mode=normal','/?google=connected','/?lang=en&mode=normal&google=error']){
+    assert.equal(isVisitorPage(page(path)),false,path);
+  }
+  const api=new ApiSession();
+  api.configure(fakeKey,chat.model);
+  const tab={location:page('/?lang=ja'),name:''};
+  api.transferTo(page('/office.html?lang=ja&mode=normal'),tab);
+  assert.equal(tab.name,'');
+  api.transferTo(page('/office.html?lang=ja&demo=1'),tab);
+  assert.ok(tab.name);
+  const regular={location:page('/admin?mode=normal'),name:''};
+  api.transferTo(page('/?lang=ja'),regular);
+  assert.equal(regular.name,'');
+});
+
+test('Shared GPT requires quota at startup and respects local or personal keys',()=>{
+  const api=new ApiSession(),ready={configured:true,available:true};
+  for(const config of [null,{configured:false,available:true},{configured:true,available:false}]){
+    api.selectDefaultAi(config);
+    assert.equal(api.source,null);
+  }
+  api.selectDefaultAi(ready);
+  assert.equal(api.source,'demo');
+  api.selectDefaultAi({...ready,available:false});
+  assert.equal(api.source,null);
+  api.configureLocal({available:true,model:'gpt-4.1-mini'});
+  api.selectDefaultAi(ready);
+  assert.equal(api.source,'local');
+  api.configure(fakeKey,chat.model);
+  api.selectDefaultAi(ready);
+  assert.equal(api.source,'page');
+});
+
 test('セッション：Key はメモリ内のみ、退出で消去・中断・履歴リセット', () => {
   const session = new ApiSession();
   session.configure(fakeKey, chat.model);
@@ -437,7 +475,7 @@ test('API 設定：ホームと手動画面で引き継ぎ、再読み込みと�
     return {session, click(href,options){browser.click({target:{closest:()=>({href:new URL(href,browser.location).href,
       hasAttribute:()=>false})},button:0,...options});}};
   }
-  const home = page('/');
+  const home = page('/?lang=ja&mode=normal');
   home.session.configure(fakeKey,'gpt-4.1-mini');
   home.click('/office.html',{ctrlKey:true});
   home.click('https://other.test/office.html');
@@ -448,10 +486,10 @@ test('API 設定：ホームと手動画面で引き継ぎ、再読み込みと�
   assert.equal(office.session.requestHeaders().Authorization,'Bearer '+fakeKey);
   assert.equal(office.session.model,'gpt-4.1-mini');
   assert.equal(tab.name,'');
-  office.click('/?lang=ja');
-  const returnedHome = page('/?lang=ja');
+  office.click('/?lang=ja&mode=normal');
+  const returnedHome = page('/?lang=ja&mode=normal');
   assert.equal(returnedHome.session.requestHeaders().Authorization,'Bearer '+fakeKey);
-  assert.equal(page('/?lang=ja',{type:'reload'}).session.source,null);
+  assert.equal(page('/?lang=ja&mode=normal',{type:'reload'}).session.source,null);
   returnedHome.click('/office.html');
   assert.equal(page('/office.html',{type:'reload'}).session.source,null);
   returnedHome.session.configureDemo();
@@ -1213,13 +1251,13 @@ test('公開Googleカレンダー：再読込、ワークスペース分離、�
   assert.equal(workspaceCookie.split(';')[0],cookie);
   const callback='/oauth/google/callback?'+new URLSearchParams({state:redirect.searchParams.get('state'),code:'fixture-authorization'});
   const withState=workspaceName=>workspaceName+'; '+stateCookie.split(';')[0];
-  assert.equal((await call(callback,withState(other))).headers.get('Location'),'/?google=error');
+  assert.equal((await call(callback,withState(other))).headers.get('Location'),'/?lang=ja&mode=normal&google=error');
   assert.equal(exchanges,0);
   const connected=await call(callback,withState(cookie));
   assert.equal(connected.status,303);
-  assert.equal(connected.headers.get('Location'),'/?lang=en&google=connected');
+  assert.equal(connected.headers.get('Location'),'/?lang=en&mode=normal&google=connected');
   assert.match(connected.headers.getSetCookie()[1],/SameSite=Strict/);
-  assert.equal((await call(callback,withState(cookie))).headers.get('Location'),'/?google=error');
+  assert.equal((await call(callback,withState(cookie))).headers.get('Location'),'/?lang=ja&mode=normal&google=error');
   assert.equal(exchanges,1);
   const own=workspaces.get(cookie.split('=')[1]);
   assert.doesNotMatch(JSON.stringify([...own.values.values()]),/fake-google|fixture-authorization/);

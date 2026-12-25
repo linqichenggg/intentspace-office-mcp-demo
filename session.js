@@ -3,6 +3,14 @@ export const DEMO_AI_MODEL = 'gpt-5.4-2026-03-05';
 const handoffPrefix = 'intentspace.api-handoff:';
 const workspacePages = new Set(['/','/home.html','/office.html','/admin','/arrival-replay']);
 
+// The printed QR opens the unmarked home page. Old employee and admin
+// bookmarks remain regular workspaces. An explicit demo never inherits a key.
+export function isVisitorPage({pathname,search}){
+  const params=new URLSearchParams(search);
+  if(params.get('demo')==='1')return true;
+  return (pathname==='/'||pathname==='/home.html') && params.get('mode')!=='normal' && !params.has('google');
+}
+
 export class ApiSession {
   #key = '';
   #model = '';
@@ -31,6 +39,11 @@ export class ApiSession {
     this.#demo = true;
   }
 
+  selectDefaultAi(demo) {
+    if(this.source==='demo' && !(demo?.configured && demo.available))this.clear();
+    if(!this.configured && demo?.configured && demo.available)this.configureDemo();
+  }
+
   get configured() { return Boolean(this.source); }
   get source() { return this.#demo?'demo':this.#key?'page':this.#localAvailable?'local':null; }
   get localAvailable() { return this.#localAvailable; }
@@ -44,7 +57,7 @@ export class ApiSession {
   // The next workspace document consumes the handoff once. The active Key stays in memory.
   transferTo(url, browser = window) {
     if ((!this.#key && !this.#demo) || url.origin !== browser.location.origin || !workspacePages.has(url.pathname)) return;
-    if(new URLSearchParams(browser.location.search).get('demo')!==url.searchParams.get('demo'))return;
+    if(isVisitorPage(browser.location)!==isVisitorPage(url))return;
     browser.name = handoffPrefix+JSON.stringify({destination:url.pathname+url.search,expires:Date.now()+30000,
       key:this.#key,model:this.#model,demo:this.#demo});
   }

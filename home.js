@@ -1,10 +1,10 @@
-import { ApiSession, visitorFetch, visitorResetText } from './session.js';
+import { ApiSession, isVisitorPage, visitorFetch, visitorResetText } from './session.js';
 import { applyLanguage, translator, errorKey } from './ui-i18n.js';
 
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
-const visitor=query.get('demo')==='1';
-const suffix=visitor?'&demo=1':'';
+const visitor=isVisitorPage(location);
+const suffix=visitor?'&demo=1':'&mode=normal';
 const requestOffice=visitor?visitorFetch:fetch;
 const locale = query.get('lang') === 'en' ? 'en' : 'ja';
 const en = locale === 'en';
@@ -151,7 +151,7 @@ for (const [id,key] of Object.entries({arrivalHeading:'heading',manualLink:'manu
 $('clockLabel').firstChild.textContent = strings.clock;
 function manualUrl(date,eventId) {
   const params = new URLSearchParams({lang:locale});
-  if(visitor)params.set('demo','1');
+  if(visitor)params.set('demo','1');else params.set('mode','normal');
   if(date)params.set('calendar',date);
   if(eventId)params.set('event',eventId);
   return '/office.html?'+params;
@@ -179,18 +179,12 @@ if (replayMode) {
   for (const id of ['replayTimeline','replayGate','resetArrivalReplay']) $(id).hidden = false;
 }
 
-if(!replayMode||visitor){
-  $('tourIntro').hidden=false;
-  $('tourTitle').textContent=visitor?(en?'Visitor demo':'体験モード'):(en?'Try a day at the office':'社員 A の一日を体験');
-  $('tourHint').textContent=visitor
-    ? (en?'Try arriving, book the 13:00 meeting, then change 8 people to 3.':'入室して席を選び、13時の会議室を予約。次に人数を8人から3人に変更できます。')
-    : (en?'Explore seat and room suggestions with a sample calendar. No sign-in needed.':'サンプル日程で、座席・会議室の提案から総務の改善案まで。ログイン不要です。');
-  $('tourStart').href='/?lang='+locale+(visitor?'':'&demo=1');
-  $('tourStart').textContent=visitor?(en?'Exit demo':'通常画面へ'):(en?'Start demo →':'デモを体験する →');
-}
+$('useGoogleAi').checked=false;
 if(visitor){
+  $('tourIntro').hidden=false;
+  $('tourTitle').textContent=en?'Visitor demo':'体験モード';
+  $('tourHint').textContent=en?'Try arriving, book the 13:00 meeting, then change 8 people to 3.':'入室して席を選び、13時の会議室を予約。次に人数を8人から3人に変更できます。';
   document.body.classList.add('visitor');
-  $('useGoogleAi').checked=false;
   $('tourReset').hidden=false;
   $('tourReset').textContent=en?'Reset demo':'デモをリセット';
   $('tourReset').onclick=()=>perform(async()=>{
@@ -235,7 +229,7 @@ function notify(message = '') {
 async function call(path = '', body, googleAnalysis = false) {
   const headers = {'Content-Type':'application/json'};
   if (googleAnalysis && state && (visitor || state.google.connected) &&
-      (state.deployment === 'cloud' ? $('useGoogleAi').checked : ['page','demo'].includes(apiSession.source))) {
+      (state.deployment === 'cloud' || apiSession.source==='demo' ? $('useGoogleAi').checked : apiSession.source==='page')) {
     if (apiSession.source === 'page') {
       Object.assign(headers,apiSession.requestHeaders());
       body = {...body,model:apiSession.model};
@@ -265,12 +259,14 @@ function renderSettings() {
   $('demoAiQuota').textContent = quota + (!demoAi.configured ? ' '+t('demo_ai_unconfigured') : !demoAi.available ? ' '+t('demo_ai_quota_exhausted') : '');
 }
 
-async function loadSettings() {
+async function loadSettings(initial=false) {
   const response = await requestOffice('/api/office/config',{cache:'no-store'});
   const config = await response.json();
   if (!response.ok) throw new Error(config.error);
   apiSession.configureLocal({available:config.local_key_available === true,model:config.local_model});
   demoAi = config.demo_ai ?? null;
+  if(initial)apiSession.selectDefaultAi(demoAi);
+  if(apiSession.source!=='page')$('model').value=apiSession.model;
   renderSettings();
 }
 
@@ -292,11 +288,12 @@ function selectSettings(activate, message) {
 }
 
 renderSettings();
+const initialSettings=loadSettings(true).catch(settingsError);
 $('openSettings').addEventListener('click',()=>{
   $('model').value = apiSession.model;
   $('keyStatus').textContent = '';
   $('settingsDialog').showModal();
-  loadSettings().catch(settingsError);
+  initialSettings.then(()=>loadSettings()).catch(settingsError);
 });
 $('closeSettings').addEventListener('click',()=>$('settingsDialog').close());
 $('settingsDialog').addEventListener('close',()=>{$('key').value = '';});
@@ -614,7 +611,7 @@ function render() {
   $('calendarSource').textContent = google.connected ? strings.linked : google.reauthorize ? strings.reconnect : strings.demo;
   $('connectGoogle').hidden = !google.configured || google.connected;
   $('disconnectGoogle').hidden = visitor || !google.connected && !google.reauthorize;
-  $('googleAiControls').hidden = state.deployment !== 'cloud' || !(visitor || google.connected);
+  $('googleAiControls').hidden = (state.deployment !== 'cloud' && apiSession.source!=='demo') || !(visitor || google.connected);
   $('useGoogleAi').disabled = busy || phase === 'analyzing';
   $('simulateArrival').disabled = busy || phase === 'analyzing';
   $('connectGoogle').disabled = busy || phase === 'analyzing';
@@ -768,13 +765,10 @@ $('disconnectGoogle').addEventListener('click',()=>perform(async()=>{
 window.addEventListener('pagehide',()=>{apiSession.clear();$('key').value = '';});
 window.addEventListener('pageshow',event=>{
   if (!event.persisted) return;
-  if(visitor){location.reload();return;}
-  $('useGoogleAi').checked = false;
-  $('model').value = apiSession.model;
-  renderSettings();
+  location.reload();
 });
 if (query.get('google') === 'error') notify(strings.connectFailed);
-if (query.has('google')) history.replaceState(null,'',en?'/?lang=en':'/');
+if (query.has('google')) history.replaceState(null,'','/?lang='+locale+suffix);
 refresh().then(()=>{
   if (!replayMode && (visitor || state?.google.connected) && !document.hidden && !busy) return refresh(true);
 }).catch(error=>{notify(errorMessage(error.message));if(!replayMode)renderSchedule(null,strings.scheduleError);});
