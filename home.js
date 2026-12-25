@@ -19,7 +19,7 @@ const strings = en ? {
   schedule:'Next day’s schedule',scheduleLoading:'Loading schedule…',scheduleEmpty:'No events scheduled.',
   scheduleError:'The schedule could not be loaded.',allDay:'All day',
   heading:'Today’s suggestions',manual:'Plan manually',calendar:'Calendar',connect:'Connect Google Calendar',disconnect:'Disconnect',
-  simulation:'Arrival simulation',clock:'Simulated time ',enter:'Simulate employee A arriving',demo:'Sample calendar',
+  simulation:'Arrival simulation',clock:'Simulated time ',demo:'Sample calendar',
   linked:'Google Calendar connected',reconnect:'Reconnect Google Calendar',waiting:'Waiting for arrival',
   googleAiLabel:'Analyze events with Demo AI',
   personalAiLabel:'Analyze events with my API Key',
@@ -27,7 +27,7 @@ const strings = en ? {
   demo_ai_unconfigured:'Demo AI is not configured.',
   demo_ai_quota_exhausted:'Today’s Demo AI quota has been used.',
   waitingHint:'When you arrive, your schedule will guide seat suggestions.',
-  stale:'Your schedule changed',staleHint:'Simulate arrival again to find a seat that fits.',update:'Find a seat again',
+  stale:'Your schedule changed',staleHint:'Select “Find a seat again” to update your suggestion.',update:'Find a seat again',
   calendarWaiting:'Add a meeting in Google Calendar to see room suggestions here.',
   calendarReady:'Meeting room suggestions from Google Calendar.',
   calendarRetry:'Refresh room suggestions',
@@ -35,8 +35,8 @@ const strings = en ? {
   analyzing:'Reading today’s calendar',analyzingHint:'Checking your schedule and available spaces.',
   ready:'Suggestions are ready',empty:'No seat available today',arrived:'Arrival at ',
   sampleSuffix:' · Sample calendar',googleSuffix:' · Google Calendar',expired:'Suggestions expired',
-  expiredHint:'Simulate another arrival to check availability again.',error:'Suggestions could not be generated',
-  errorHint:'Check the calendar connection or simulate another arrival.',seat:'Seat',room:'Meeting room',
+  expiredHint:'Select “Find a seat again” to check availability.',error:'Suggestions could not be generated',
+  errorHint:'Check the calendar connection or select “Find a seat again”.',seat:'Seat',room:'Meeting room',
   confirmed:'Booked',in_progress:'In use',completed:'Finished',confirm:'Confirm booking',choice:'Space',next:'Before the next event',free:'Available in the simulation',
   seatReactions:'Seat preferences',seatReactionLabels:{focus:'I want to focus',talk:'I want to talk',cold:'I get cold easily',hot:'I get hot easily',other:'Another seat'},
   clearTemperature:'Clear temperature preference',reactionNoMatch:'No seat matched. Your original suggestion is still available to review.',
@@ -48,10 +48,10 @@ const strings = en ? {
   google_config:'Google Calendar connection is unavailable at this address.',
   arrival_changed:'The calendar or workspace changed. Review the latest suggestions before confirming.',
   arrival_agent_unconfigured:'Set the server’s OpenAI Key to analyze the connected Google Calendar.',
-  conflict:'This space or time changed. Simulate arrival again to refresh availability.',
+  conflict:'This space or time changed. Check the latest suggestions and try again.',
   more:'Check Google Calendar for the remaining events.',google_unavailable:'Google Calendar could not be reached. Try again.',
   failed:'The request failed. Try again.',
-  replayEvents:'Entry log',replayPlay:'Play entry log',replayPause:'Pause entry log',
+  replayEvents:'Entry log',replayPlay:'Simulate arrival',replayPause:'Playing… Pause',replayContinue:'Resume replay',
   replayResume:'Play next entry',replayDone:'Replay complete',replayReset:'Rewind log only',
   replayKeep:'Suggestions and bookings stay in place.',
   replayFirst:'A arrived. Seat search triggered.',replayExisting:'A arrived. Existing suggestions kept.',
@@ -65,7 +65,7 @@ const strings = en ? {
   schedule:'次の予定',scheduleLoading:'カレンダーを確認しています。',scheduleEmpty:'予定はありません。',
   scheduleError:'カレンダーの予定を読み込めませんでした。',allDay:'終日',
   heading:'今日の提案',manual:'手動で予定を組む',calendar:'カレンダー',connect:'Google Calendar を接続',disconnect:'接続を解除',
-  simulation:'入室シミュレーション',clock:'模擬時刻 ',enter:'社員 A を入室させる',demo:'サンプル日程',
+  simulation:'入室シミュレーション',clock:'模擬時刻 ',demo:'サンプル日程',
   linked:'Google Calendar 接続済み',reconnect:'Google Calendar を再接続',waiting:'入室を待っています',
   googleAiLabel:'デモ用AIで日程を分析',
   personalAiLabel:'自分のAPI Keyで日程を分析',
@@ -73,7 +73,7 @@ const strings = en ? {
   demo_ai_unconfigured:'デモ用AIが設定されていません。',
   demo_ai_quota_exhausted:'本日のデモ用AIの利用枠を使い切りました。',
   waitingHint:'入室すると、日程に合わせて座席を提案します。',
-  stale:'予定が変わりました',staleHint:'もう一度入室をシミュレーションすると、予定に合う座席を探せます。',update:'座席を探し直す',
+  stale:'予定が変わりました',staleHint:'「座席を探し直す」で、今の予定に合う席を確認できます。',update:'座席を探し直す',
   calendarWaiting:'Google Calendar で会議の予定を作成すると、ここで会議室を提案します。',
   calendarReady:'Google Calendar の予定に基づく会議室の提案です。',
   calendarRetry:'会議室の提案を更新する',
@@ -81,8 +81,8 @@ const strings = en ? {
   analyzing:'今日の予定を確認しています',analyzingHint:'日程とスペースの空きを調べています。',
   ready:'提案が届きました',empty:'今日の個人席の提案はありません',arrived:'入室 ',
   sampleSuffix:' ・ サンプル日程',googleSuffix:' ・ Google Calendar',expired:'提案の有効期限が切れました',
-  expiredHint:'もう一度入室をシミュレーションして、空きを確認してください。',error:'提案を作成できませんでした',
-  errorHint:'カレンダーの接続を確認するか、もう一度入室をシミュレーションしてください。',seat:'個人席',room:'会議室',
+  expiredHint:'「座席を探し直す」で空きを確認してください。',error:'提案を作成できませんでした',
+  errorHint:'カレンダーの接続を確認するか、「座席を探し直す」を押してください。',seat:'個人席',room:'会議室',
   confirmed:'予約済み',in_progress:'利用中',completed:'終了',confirm:'確認して予約',choice:'スペース',next:'次の予定まで',free:'この時間帯に空きがあります（模擬）',
   seatReactions:'席の希望',seatReactionLabels:{focus:'集中したい',talk:'人と話したい',cold:'少し寒がり',hot:'少し暑がり',other:'別の席'},
   clearTemperature:'寒さ・暑さの設定を解除',reactionNoMatch:'条件に合う席がありませんでした。元の提案のままです。',
@@ -94,10 +94,10 @@ const strings = en ? {
   google_config:'Google Calendar の接続設定を確認してください。',
   arrival_changed:'予定または予約状況が変わりました。最新の提案を確認してください。',
   arrival_agent_unconfigured:'接続した日程を分析するには、本機の OpenAI Key を設定してください。',
-  conflict:'空き状況が変わりました。もう一度入室して提案を更新してください。',
+  conflict:'空き状況が変わりました。最新の提案を確認してから、もう一度お試しください。',
   more:'残りの予定は Google Calendar で確認してください。',google_unavailable:'Google Calendar にアクセスできませんでした。もう一度お試しください。',
   failed:'処理に失敗しました。もう一度お試しください。',
-  replayEvents:'入室記録',replayPlay:'入室ログを再生',replayPause:'ログを一時停止',
+  replayEvents:'入室記録',replayPlay:'入室を体験する',replayPause:'再生中… 一時停止',replayContinue:'再生を再開',
   replayResume:'次の入室まで再生',replayDone:'再生完了',replayReset:'ログだけ巻き戻す',
   replayKeep:'提案と予約はそのまま残ります。',
   replayFirst:'社員 A が入室。座席を検索しました。',replayExisting:'社員 A が入室。現在の提案を維持しました。',
@@ -131,7 +131,7 @@ document.documentElement.lang = locale;
 applyLanguage(locale);
 document.title = strings.heading + ' | IntentSpace';
 for (const [id,key] of Object.entries({arrivalHeading:'heading',manualLink:'manual',sourceHeading:'calendar',
-  connectGoogle:'connect',disconnectGoogle:'disconnect',simulationHeading:'simulation',simulateArrival:'enter',
+  connectGoogle:'connect',disconnectGoogle:'disconnect',simulationHeading:'simulation',playArrivalReplay:'replayPlay',
   nextScheduleHeading:'schedule',nextScheduleStatus:'scheduleLoading',homeAdminLink:'admin',
   calendarConsentTitle:'connect',consentContinue:'consentContinue',consentCancel:'consentCancel',
   googleAiLabel:'googleAiLabel',googleAiHint:'googleAiHint',refreshCalendarSuggestions:'calendarRetry'})) {
@@ -149,6 +149,9 @@ $('manualLink').href = manualUrl();
 $('homeAdminLink').href = '/admin?lang='+locale+suffix;
 $('arrivalActions').setAttribute('aria-label',strings.officeNavigation);
 $('arrivalBrand').href = '/?lang='+locale+suffix;
+// Some edges may briefly serve the previous two-button markup during deployment.
+$('simulateArrival')?.remove();
+$('playArrivalReplay').classList.add('primary');
 $('replayTimelineHeading').textContent=strings.replayEvents;
 $('resetArrivalReplay').textContent=strings.replayReset;
 $('replayResetHint').textContent=strings.replayKeep;
@@ -566,16 +569,14 @@ function render() {
     : phase === 'error' ? (state.arrival_error || state.error ? errorMessage(state.arrival_error ?? state.error) : strings.errorHint)
     : strings[phase+'Hint'];
   if ($('arrivalHint').textContent !== hint) $('arrivalHint').textContent = hint;
-  renderReplay();
+  renderReplay(phase);
   const {google} = state;
   $('manualLink').href = manualUrl(google.connected?state.clock.date:null);
-  $('simulateArrival').textContent = phase==='stale'?strings.update:strings.enter;
   $('calendarSource').textContent = google.connected ? strings.linked : google.reauthorize ? strings.reconnect : strings.demo;
   $('connectGoogle').hidden = !google.configured || google.connected;
   $('disconnectGoogle').hidden = visitor || !google.connected && !google.reauthorize;
   $('googleAiControls').hidden = (state.deployment !== 'cloud' && apiSession.source!=='demo') || !(visitor || google.connected);
   $('useGoogleAi').disabled = busy || phase === 'analyzing';
-  $('simulateArrival').disabled = busy || phase === 'analyzing';
   $('connectGoogle').disabled = busy || phase === 'analyzing';
   $('disconnectGoogle').disabled = busy || phase === 'analyzing';
   renderNotices();
@@ -608,13 +609,19 @@ function render() {
 // Animate locally and ask the server to reconcile only at a door event.
 // The ordinary homepage refresh also restores an in-progress log after reload.
 let replayTimer, lastReplay;
-function renderReplay() {
+function renderReplay(phase) {
   const {replay}=state;
   const button=$('playArrivalReplay');
-  button.disabled=busy || !replay || replay.finished || state.arrival_status==='analyzing';
-  if (!replay) return;
-  button.textContent=replay.finished?strings.replayDone:replay.playing?strings.replayPause
-    :replay.entries.length?strings.replayResume:strings.replayPlay;
+  if (!replay) {button.disabled=true;return;}
+  // A changed calendar or an expired proposal must remain recoverable even
+  // after the last entry, without rewinding the log or creating a booking.
+  const retry=!replay.playing && (['stale','expired','error'].includes(phase) ||
+    (phase==='waiting' && replay.entries.length>0));
+  button.dataset.action=replay.playing?'pause':retry?'retry':'play';
+  button.disabled=busy || phase==='analyzing' || (replay.finished && !retry);
+  button.textContent=replay.playing?strings.replayPause:retry?strings.update:
+    replay.finished?strings.replayDone:replay.entries.length?strings.replayResume:
+    replay.time!=='09:00:00'?strings.replayContinue:strings.replayPlay;
   $('resetArrivalReplay').disabled=busy;
   $('replayTimeline').hidden=!replay.playing && !replay.entries.length && replay.time==='09:00:00';
   if (lastReplay===replay) return;
@@ -702,16 +709,18 @@ async function perform(action) {
   }
 }
 
-$('simulateArrival').addEventListener('click',()=>perform(async()=>{
-  selected.clear();
-  requestingSuggestions=true;render();
-  try{
-    state = await call('/arrival',{event_id:crypto.randomUUID(),employee_id:'A',direction:'enter',locale});
-  }finally{requestingSuggestions=false;}
-  if(visitor && state.arrival_status==='ready')requestAnimationFrame(()=>{
-    document.querySelector('[data-kind="desk"]')?.scrollIntoView({block:'center'});
+function retrySeatSearch() {
+  return perform(async()=>{
+    selected.clear();
+    requestingSuggestions=true;render();
+    try{
+      state = await call('/arrival',{event_id:crypto.randomUUID(),employee_id:'A',direction:'enter',locale});
+    }finally{requestingSuggestions=false;}
+    if(visitor && state.arrival_status==='ready')requestAnimationFrame(()=>{
+      document.querySelector('[data-kind="desk"]')?.scrollIntoView({block:'center'});
+    });
   });
-}));
+}
 if (en) {
   $('roomDayLabel').textContent='Room suggestions for';
   $('roomToday').textContent='Today';
@@ -738,7 +747,10 @@ $('useGoogleAi').addEventListener('change',()=>{lastCalendarCheck=0;});
 $('refreshCalendarSuggestions').addEventListener('click',()=>perform(async()=>{
   state = await call('/refresh',calendarBody(),true);
 }));
-$('playArrivalReplay').onclick=()=>controlReplay(state.replay.playing?'pause':'play');
+$('playArrivalReplay').onclick=event=>{
+  const action=event.currentTarget.dataset.action;
+  return action==='retry'?retrySeatSearch():controlReplay(action);
+};
 $('resetArrivalReplay').onclick=()=>controlReplay('reset');
 $('connectGoogle').addEventListener('click',()=>{
   $('calendarConsentText').textContent=state.deployment==='cloud'?strings.consentCloud:strings.consentLocal;

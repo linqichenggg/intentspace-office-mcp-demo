@@ -722,7 +722,12 @@ test('分離フロントエンド：静的資産とAPI転送を分け、OAuthの
     request.on('error',reject);
     request.end(body);
   });
-  assert.match(await (await call('/arrival-replay')).text(),/playArrivalReplay/);
+  for (const route of ['/','/arrival-replay']) {
+    const home=await (await call(route)).text();
+    assert.doesNotMatch(home,/id="simulateArrival"/);
+    assert.match(home,/<button[^>]+id="playArrivalReplay"[^>]+class="primary"[^>]*>入室を体験する<\/button>/);
+    assert.match(home,/id="resetArrivalReplay"/);
+  }
   assert.equal((await call('/office-service.js')).status,404);
   assert.equal(seen.length,0);
 
