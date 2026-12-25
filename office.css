@@ -513,7 +513,7 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
   .adminMain,.planPane,.agendaPane{overflow-y:auto;overscroll-behavior:contain}
   .adminMain>*,.planPane>*{flex-shrink:0}
   .adminMain .adminResults{min-height:220px;flex-shrink:0}
-  .adminMain .adminResults:has(.replayBoard,.suggestionBoard,.insightBoard){min-height:390px}
+  .adminMain .adminResults:has(.replayBoard,.suggestionWorkspace,.insightBoard){min-height:390px}
   .adminMain .tableBox{overflow:auto}
   .planPane .planForm{flex-shrink:0;min-height:max-content}
   .planPane .planForm textarea{min-height:82px}
@@ -521,4 +521,14 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
 @media(max-width:365px){
   .appHeader .brand span:last-child{display:none}
   .roleSwitch a{white-space:nowrap}
+}
+@media(max-width:900px){
+  /* Stack map and findings in one scroll area. A nested zero-height pane
+     below the map would leave decisions and replay details unreachable. */
+  .adminMain .adminResults:has(.insightBoard,.replayBoard,.suggestionWorkspace){flex:0 0 auto;overflow:visible}
+  .adminMain :is(.insightBoard,.replayBoard,.insightSide,.suggestionDetail){height:auto;overflow:visible}
+  .adminMain .insightStage{flex:none;grid-template-columns:minmax(0,1fr);grid-template-rows:260px auto}
+  .adminMain .insightMapPane{height:260px;min-height:0}
+  .adminMain .insightCard .row{flex-wrap:wrap}
+  .adminMain .suggestionWorkspace{flex:none}
 }
