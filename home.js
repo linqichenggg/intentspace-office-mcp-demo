@@ -616,7 +616,6 @@ function render() {
   if ($('arrivalHint').textContent !== hint) $('arrivalHint').textContent = hint;
   renderReplay(phase);
   const {google} = state;
-  $('manualLink').href = manualUrl(google.connected?state.clock.date:null);
   $('calendarSource').textContent = google.connected ? strings.linked : google.reauthorize ? strings.reconnect : strings.demo;
   $('connectGoogle').hidden = !google.configured || google.connected;
   $('disconnectGoogle').hidden = visitor || !google.connected && !google.reauthorize;
