@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ja">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>IntentSpace</title><link rel="stylesheet" href="/office.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>IntentSpace</title><link rel="stylesheet" href="/office.css?v=skip-start"></head>
 <body>
 <a class="skip" href="#intent" data-i18n="planLabel"></a>
 <div class="workbench">
@@ -177,7 +177,7 @@
   </section>
   <div class="calendarFooter"><p id="calendarStatus" class="small" role="status" aria-live="polite"></p><button type="button" id="calendarToHome" data-i18n="calendarToHome"></button></div>
 </dialog>
-<script type="module" src="/office.js?v=booking-agenda"></script>
+<script type="module" src="/office.js?v=skip-start"></script>
 <dialog id="attendanceDialog" class="wood"><div class="dialogHeader"><h2 data-i18n="notMyBooking"></h2><button data-close="attendanceDialog" data-i18n="close"></button></div>
   <form id="attendanceForm"><p id="attendanceSummary" class="small"></p><p class="small" data-i18n="attendanceHint"></p>
     <label><span data-i18n="actualRoom"></span><select id="attendanceRoom" required></select></label>
@@ -219,6 +219,15 @@
     <p id="bulkClearStatus" class="formStatus" role="status"></p>
     <div class="row"><button type="button" id="bulkClearPreview" data-i18n="clearPreview"></button><button type="submit" id="bulkClearConfirm" class="danger" disabled data-i18n="clearConfirm"></button></div>
   </form>
+</dialog>
+<dialog id="skipStartDialog" class="wood" aria-labelledby="skipStartTitle" aria-describedby="skipStartNotice skipStartList">
+  <h2 id="skipStartTitle" data-i18n="skipStartTitle"></h2>
+  <p id="skipStartNotice"></p>
+  <ul id="skipStartList"></ul>
+  <div class="row">
+    <button type="button" id="skipStartBack" autofocus data-i18n="skipStartBack"></button>
+    <button type="button" id="skipStartConfirm" class="primary" data-i18n="skipStartConfirm"></button>
+  </div>
 </dialog>
 <dialog id="demoResetDialog" class="wood" aria-labelledby="demoResetTitle">
   <div class="dialogHeader"><h2 id="demoResetTitle" data-i18n="resetClock"></h2><button type="button" data-close="demoResetDialog" data-i18n="close"></button></div>

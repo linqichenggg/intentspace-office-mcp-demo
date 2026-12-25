@@ -932,7 +932,11 @@ test('回帰：座席＋会議→取消→再予約後は現在2件、旧記録�
   await cancel();await ui.click('data-rebook');await ui.click('data-confirm');state=await ui.state();current=state.meetings.at(-1);
   await ui.controller.showBooking(original.id);assert.doesNotMatch(ui.get('agendaContent').innerHTML,/data-rebook/);
   await ui.click('data-view-booking');assert.ok(ui.get('agendaContent').children.every(b=>b.dataset.bookingId===current.id));
-  await ui.click('data-meeting-action');state=await ui.state();assert.equal(state.current_meetings.length,1);
+  await ui.click('data-meeting-action');
+  assert.equal(ui.get('skipStartDialog').open,true);
+  assert.match(ui.get('skipStartList').innerHTML,/09:00–11:00.*Desk work.*Booked/);
+  assert.equal((await ui.state()).current_meetings.length,2);
+  await ui.tab('skipStartConfirm');state=await ui.state();assert.equal(state.current_meetings.length,1);
   assert.equal(state.current_meetings[0].id,current.id);assert.ok(state.meeting_history.some(r=>r.id===seat.id),'An unstarted earlier desk cannot stay actionable after the simulated clock advances');
   await ui.controller.showBooking(seat.id);assert.match(ui.get('agendaContent').innerHTML,/Start time passed/);assert.doesNotMatch(ui.get('agendaContent').innerHTML,/data-meeting-action/);
   await ui.controller.showBooking(current.id);await ui.click('data-meeting-action');
@@ -3819,4 +3823,84 @@ test('日程取得中に接続を解除したら遅れて届いた件名を表�
   assert.equal(reads,2);
   assert.match(ui.get('agendaContent').innerHTML,/Google Calendar/);
   assert.ok(ui.get('agendaContent').children.some(button=>button.dataset.meetingAction==='start'&&!button.disabled));
+});
+
+async function skipStartUi(){
+  const common={date:today,window_start:null,window_end:null,participants:[],existing_id:null,unclear:[]};
+  const ui=await employeeUi({includeLegacyPresets:false,initialUrl:'/office.html?lang=ja&mode=normal',dayParser:async()=>({activities:[
+    {...common,type:'desk',title:'資料作成 <test>',time:'14:15',duration:60,people:1,features:['quiet']},
+    {...common,type:'meeting',title:'打ち合わせ',time:'15:30',duration:30,people:4,features:['monitor']}
+  ],questions:[]})});
+  await ui.configureGpt();await ui.submit('資料作成と打ち合わせ');
+  await ui.tab('agendaNext');await ui.click('data-confirm');
+  return ui;
+}
+
+test('未予約の提案を飛ばす前に確認する。戻ると時刻は変わらず、続行後は過去の提案を予約できない',async()=>{
+  const ui=await skipStartUi(),before=await ui.state();
+  await ui.click('data-meeting-action');
+  assert.equal(ui.get('skipStartDialog').open,true);
+  assert.match(ui.get('skipStartNotice').textContent,/打ち合わせ.*15:30/);
+  assert.match(ui.get('skipStartList').innerHTML,/14:15–15:15.*資料作成 &lt;test&gt;.*未予約/);
+  await ui.tab('skipStartBack');
+  assert.equal(ui.get('skipStartDialog').open,false);
+  assert.deepEqual(await ui.state(),before);
+  await ui.click('data-meeting-action');await ui.tab('skipStartConfirm');
+  const after=await ui.state();
+  assert.equal(after.clock.time,'15:30');assert.equal(after.meetings.length,1);
+  assert.equal(after.meetings[0].status,'in_progress');
+  await ui.tab('proposalsTab');
+  assert.match(ui.get('agendaContent').innerHTML,/data-edit/);
+  assert.doesNotMatch(ui.get('agendaContent').innerHTML,/data-confirm/);
+});
+
+test('予約済みの席は重複表示しない。順番通りの開始と終了には確認不要、同時利用は引き続き不可',async()=>{
+  const ui=await skipStartUi();
+  await ui.tab('proposalsTab');await ui.click('data-confirm');
+  await ui.tab('agendaNext');await ui.click('data-meeting-action');
+  const list=ui.get('skipStartList').innerHTML;
+  assert.equal(list.match(/<li>/g).length,1);assert.match(list,/予約済み/);
+  await ui.tab('skipStartBack');await ui.tab('agendaPrevious');
+  await ui.click('data-meeting-action');assert.equal(ui.get('skipStartDialog').open,false);
+  assert.equal((await ui.state()).clock.time,'14:15');
+  await ui.tab('agendaNext');await ui.click('data-meeting-action');
+  assert.equal(ui.get('skipStartDialog').open,false);assert.equal((await ui.state()).clock.time,'14:15');
+  await ui.tab('agendaPrevious');await ui.click('data-meeting-action');
+  await ui.tab('bookingsTab');await ui.click('data-meeting-action');
+  assert.equal(ui.get('skipStartDialog').open,false);
+  assert.equal((await ui.state()).clock.time,'15:30');
+});
+
+test('別画面で予約を変更した場合は古い確認内容で開始しない',async()=>{
+  const ui=await skipStartUi();
+  await ui.tab('proposalsTab');await ui.click('data-confirm');
+  const before=await ui.state(),desk=before.meetings.find(r=>r.request.kind==='desk');
+  await ui.tab('agendaNext');await ui.click('data-meeting-action');
+  assert.equal(ui.get('skipStartDialog').open,true);
+  const response=await ui.request('/api/office/transition',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action:'cancel',meeting_id:desk.id})});
+  assert.equal(response.status,200);
+  await ui.tab('skipStartConfirm');
+  const after=await ui.state();
+  assert.equal(after.clock.time,before.clock.time);
+  assert.equal(after.current_meetings[0].status,'reserved');
+  assert.equal(ui.get('skipStartDialog').open,false);
+});
+
+test('飛ばす未予約の提案と別の予約を時刻順に表示し、同期で内容が変わったら閉じる',async()=>{
+  const ui=await skipStartUi();
+  const extra=await ui.request('/api/office/admin/create',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({confirmed:true,operation_id:randomUUID(),data:{date:today,time:'15:15',duration:15,
+      people:2,features:[],space_id:'office-c04',title:'Short review',booked_by:'Demo',assigned_to:'A'}})});
+  assert.equal(extra.status,200);
+  await ui.controller.sync();await ui.click('data-meeting-action');
+  assert.match(ui.get('skipStartList').innerHTML,/14:15–15:15.*未予約.*15:15–15:30.*Short review.*予約済み/);
+  const before=await ui.state();
+  const cancel=await ui.request('/api/office/transition',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action:'cancel',meeting_id:(await extra.json()).record.id})});
+  assert.equal(cancel.status,200);
+  await ui.controller.sync();
+  assert.equal(ui.get('skipStartDialog').open,false);
+  await ui.tab('skipStartConfirm');
+  assert.equal((await ui.state()).clock.time,before.clock.time);
 });

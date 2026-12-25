@@ -387,7 +387,12 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
       if(request.method!=='POST')throw new HttpError(405,'method');
       const input=await readJson(request,24000);
       if(!input||typeof input!=='object'||Array.isArray(input))throw new HttpError(400,'invalid_request');
-      if(path.endsWith('/transition'))return json(workspace.transition(input.meeting_id,input.action,input.end_time,{todayOnly}));
+      if(path.endsWith('/transition')){
+        // Another tab may have added an earlier booking since the employee reviewed the schedule.
+        if(input.action==='start' && input.expected_revision!==undefined && input.expected_revision!==workspace.currentRevision())
+          throw new HttpError(409,'state_changed');
+        return json(workspace.transition(input.meeting_id,input.action,input.end_time,{todayOnly}));
+      }
       if(path.endsWith('/confirm'))return json(await workspace.confirm(input,recommendWorkspace,today,{todayOnly}));
       if(path.endsWith('/attendance'))return json(workspace.attend(input,{todayOnly}));
       let plan,rebookOf=null,rebookVersion=null,distinctIndex=-1,kind='meeting',parser=input.mode,locale=input.locale==='en'?'en':'ja';

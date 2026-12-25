@@ -1,6 +1,6 @@
 import { layoutAreas, layoutPosition, renderOfficeLayout } from './office-layout.js';
 import { ApiSession, ReviewComparison, visitorFetch, visitorResetText } from './session.js';
-import { applyLanguage, translator, errorKey } from './ui-i18n.js';
+import { applyLanguage, translator, errorKey } from './ui-i18n.js?v=skip-start';
 import { createCalendarUI } from './calendar-ui.js';
 import { createEquipmentFeedbackUI, renderSuggestionBoard, suggestionText } from './equipment-feedback-ui.js';
 import { createInsightsUI } from './insights-ui.js';
@@ -406,6 +406,7 @@ function bookingTitle(item) {
     if (admin) return;
     if (agendaTab!=='proposals' && entry.titles[selectedBookingId]) renderAgenda();
     if ($('roomDialog').open) renderRoomDetails();
+    if (pendingStart) renderSkipStart();
     if ($('detailDialog').open && entry.titles[detail.bookingId]) renderDetail();
   }).catch(()=>{
     // Calendar access is optional. Reservation controls must remain usable.
@@ -423,6 +424,56 @@ function latestRecord(record){
   }
   return record;
 }
+const slotStart=slot=>slot.date+' '+slot.time;
+let pendingStart=null;
+function earlierPlans(target) {
+  const current=agendaRecords('bookings');
+  // An active booking already blocks a second start, so never offer an override.
+  if(current.some(r=>r.status==='in_progress')) return [];
+  const earlier=r=>slotStart(r)>=slotStart(workspace.clock) && slotStart(r)<slotStart(target);
+  const rows=current.filter(r=>r.status==='reserved' && earlier(r)).map(record=>({slot:record,record}));
+  // A confirmed (or subsequently cancelled) proposal must not be counted a second time.
+  const linked=new Set(employeeRecords().filter(r=>r.plan_id===plan?.plan_id).map(r=>r.proposal_id));
+  for(const p of plan?.proposals??[]){
+    if(p.status==='proposed' && p.request && earlier(p.request) && !linked.has(p.id))
+      rows.push({slot:p.request,title:p.activity.title});
+  }
+  return rows.sort((a,b)=>slotStart(a.slot).localeCompare(slotStart(b.slot)));
+}
+function renderSkipStart(){
+  const {target,rows}=pendingStart;
+  const displayTime=r=>r.date===workspace.clock.date?r.time:slotStart(r);
+  const values={time:displayTime(target),title:bookingTitle(target)};
+  $('skipStartNotice').textContent=t('skipStartNotice').replace(/[{](time|title)[}]/g,(_,key)=>values[key]);
+  $('skipStartList').innerHTML=rows.map(({slot,record,title})=>
+    '<li><span>'+escape(displayTime(slot)+'–'+endOf(slot.request??slot))+'</span>'+
+    escape(record?bookingTitle(record):title)+'<small>'+t(record?'skipBooked':'skipProposed')+'</small></li>').join('');
+}
+function closeSkipStart(){
+  pendingStart=null;
+  $('skipStartDialog').close();
+  $('skipStartNotice').textContent='';
+  $('skipStartList').innerHTML='';
+}
+function changeBooking(meeting,action){
+  return perform(async()=>{
+    const body={meeting_id:meeting.id,action};
+    if(action==='start')body.expected_revision=workspace.revision;
+    const result=await api('transition',{body});
+    if(!workspace||result.instance_id!==workspace.instance_id||result.revision>=workspace.revision)workspace={...workspace,...result,today:[workspace.today,result.clock.date].sort().at(-1)};
+    if(disposed)return;
+    tell(action==='start'?'started':action==='finish'?'ended':meeting.source==='attendance'?'attendanceRemoved':'cancelDone');
+    showBooking(meeting.id);renderAdmin();
+  });
+}
+$('skipStartBack').addEventListener('click',closeSkipStart);
+$('skipStartDialog').addEventListener('cancel',event=>{event.preventDefault();closeSkipStart();});
+$('skipStartConfirm').addEventListener('click',()=>{
+  if(!pendingStart||working)return;
+  const {target}=pendingStart;
+  closeSkipStart();
+  return changeBooking(target,'start');
+});
 function renderAgenda() {
   $('proposalsTab').classList.toggle('active',agendaTab==='proposals');$('bookingsTab').classList.toggle('active',agendaTab==='bookings');$('historyTab').classList.toggle('active',agendaTab==='history');
   const items=agendaRecords();
@@ -471,7 +522,8 @@ function renderAgenda() {
     }else if(done){actions='<button class="primary" data-view-booking="'+done.id+'">'+t('bookings')+'</button>';}
     if(item.status==='note'){actions='';body=t(a.type);}
     if(item.status==='duplicate_in_plan'){actions='<button data-original>'+t('viewOriginal')+'</button>';body=t('duplicate_in_plan');}
-    const pastSlot=state==='no_slot'&&item.issues?.includes('past_time');
+    const pastSlot=(state==='no_slot'&&item.issues?.includes('past_time')) ||
+      (state==='proposed' && item.request && slotStart(item.request)<slotStart(workspace.clock));
     if(pastSlot){
       body=t('past_time');
       actions='<button class="primary" data-edit>'+t('newTime')+'</button>';
@@ -484,8 +536,8 @@ function renderAgenda() {
       actions+='<button data-calendar>'+t('calendarOpen')+'</button>';
       if(item.issues?.includes('calendar_booking_changed')){body=t('calendar_booking_changed');actions='<button data-calendar>'+t('calendarOpen')+'</button><button data-view-booking="'+escape(item.existing.id)+'">'+t('bookings')+'</button>';}
     }
-    if(a.type==='meeting'&&!done&&!missing&&item.status!=='duplicate_in_plan'&&!plan.calendar_origin)actions+='<button data-attendance>'+t('notMyBooking')+'</button>';
-    $('agendaContent').innerHTML='<article class="agendaCard '+(a.type==='desk'?'seatCard':'')+'"><span class="statePill '+(['no_slot','needs_input','possible_duplicate'].includes(state)?'warning':'')+'">'+t(pastSlot?'pastSlot':state)+'</span><h3 class="cardTitle">'+escape(a.title)+'</h3>'+facts(a,item.request)+'<p class="equipment">'+a.features.map(f=>escape(t(f))).join(', ')+'</p><p class="cardBody">'+escape(body)+'</p><div class="cardActions">'+actions+'<button data-details="proposal">'+t('details')+'</button></div></article>';
+    if(!pastSlot&&a.type==='meeting'&&!done&&!missing&&item.status!=='duplicate_in_plan'&&!plan.calendar_origin)actions+='<button data-attendance>'+t('notMyBooking')+'</button>';
+    $('agendaContent').innerHTML='<article class="agendaCard '+(a.type==='desk'?'seatCard':'')+'"><span class="statePill '+(pastSlot||['no_slot','needs_input','possible_duplicate'].includes(state)?'warning':'')+'">'+t(pastSlot?'pastSlot':state)+'</span><h3 class="cardTitle">'+escape(a.title)+'</h3>'+facts(a,item.request)+'<p class="equipment">'+a.features.map(f=>escape(t(f))).join(', ')+'</p><p class="cardBody">'+escape(body)+'</p><div class="cardActions">'+actions+'<button data-details="proposal">'+t('details')+'</button></div></article>';
   }
   if(agendaTab!=='proposals')$('agendaContent').querySelectorAll('button').forEach(button=>{button.dataset.bookingId=item.id;});
   $('agendaContent').querySelectorAll('button,select').forEach(el=>{el.disabled=working;});
@@ -560,6 +612,10 @@ async function sync() {
     workspace?.google_calendar_revision!==result.google_calendar_revision;
   if (titlesChanged) agendaTitles.clear();
   const changed=!workspace||titlesChanged||workspace.revision!==result.revision||workspace.today!==result.today;
+  if (pendingStart && changed) {
+    closeSkipStart();
+    tell('state_changed',true);
+  }
   const deploymentChanged=workspace?.deployment!==result.deployment;
   const purgedChanged=workspace&&(result.purged_ids??[]).some(id=>!(workspace.purged_ids??[]).includes(id));
   if(purgedChanged){
@@ -826,12 +882,14 @@ $('agendaContent').addEventListener('click',event=>{
     const result=await api('confirm',{body:{plan_id:plan.plan_id,proposal_id:proposal.id,space_id:$('roomChoice').value,confirmed:true}});
     await sync();if(disposed)return;tell(result.reused?'reused':'booked');showBooking(result.booking.id);
   });
-  if(button.dataset.meetingAction)return perform(async()=>{
+  if(button.dataset.meetingAction){
     const action=button.dataset.meetingAction;
-    const result=await api('transition',{body:{meeting_id:meeting.id,action}});
-    if(!workspace||result.instance_id!==workspace.instance_id||result.revision>=workspace.revision)workspace={...workspace,...result,today:[workspace.today,result.clock.date].sort().at(-1)};
-    if(disposed)return;tell(action==='start'?'started':action==='finish'?'ended':meeting.source==='attendance'?'attendanceRemoved':'cancelDone');showBooking(meeting.id);renderAdmin();
-  });
+    const rows=action==='start'?earlierPlans(meeting):[];
+    if(!rows.length)return changeBooking(meeting,action);
+    pendingStart={target:meeting,rows};
+    renderSkipStart();
+    $('skipStartDialog').showModal();
+  }
 });
 $('editMode').addEventListener('change',editorMode);
 $('editForm').addEventListener('submit',event=>{
