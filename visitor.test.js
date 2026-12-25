@@ -48,15 +48,17 @@ for(const day of ['2026-12-27','2026-12-28'])test('Visitor can repeat the seat a
     assert.equal(room.candidates[0].name,'B');
     await api('proactive/confirm',confirm(room));
     const e=events.find(e=>e.id===room.event_id);
-    const {title,date,time,end_time,notes}=e;
+    const {date,time,end_time,notes}=e;
     await api('calendar',{action:'update',operation_id:randomUUID(),event_id:e.id,
-      confirmed:true,expected_revision:arrival.sample_revision,event:{title,date,time,end_time,notes,people:3}});
+      confirmed:true,expected_revision:arrival.sample_revision,event:{title:'[3人] 新しい企画会議',date,time,end_time,notes,people:3}});
     const after=await api('proactive/check-calendar',{locale:'ja'});
     const change=after.cards.find(c=>c.time==='13:00');
     assert.ok(change.downsize);
     assert.equal(change.candidates[0].name,'D');
     await api('proactive/confirm',confirm(change));
     const state=await api('workspace');
+    const swapped=state.meetings.find(m=>m.calendar_event_id===e.id);
+    assert.deepEqual((await api('proactive/booking-titles?date='+day)).titles,{[swapped.id]:'[3人] 新しい企画会議'});
     assert.equal(state.room_swaps.minutes,60);
     assert.equal(state.room_swaps.count,1);
     await assert.rejects(api('workspace/demo/reset',resetBody(initial)),{status:409});

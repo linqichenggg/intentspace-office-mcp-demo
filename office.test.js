@@ -922,8 +922,8 @@ test('回帰：座席＋会議→取消→再予約後は現在2件、旧記録�
   await ui.click('data-confirm');let state=await ui.state(),current=state.meetings.at(-1);
   assert.deepEqual(state.current_meetings.map(r=>r.id),[seat.id,current.id]);assert.equal(state.meeting_history.length,1);
   assert.equal(state.meeting_history[0].replacement_id,current.id);assert.equal(current.rebooked_from,original.id);
-  await ui.tab('bookingsTab');assert.equal(ui.get('agendaPage').textContent,'2 / 2');
-  await ui.tab('agendaPrevious');assert.match(ui.get('agendaContent').innerHTML,/Desk work/);
+  await ui.tab('bookingsTab');assert.equal(ui.get('agendaPage').textContent,'1 / 2');
+  assert.match(ui.get('agendaContent').innerHTML,/Desk work/);
   await ui.tab('agendaNext');assert.ok(ui.get('agendaContent').children.every(b=>b.dataset.bookingId===current.id));
   await ui.tab('historyTab');assert.equal(ui.get('agendaPage').textContent,'1 / 1');
   assert.match(ui.get('agendaContent').innerHTML,/Follow-up record exists|View follow-up record/);
@@ -3763,4 +3763,60 @@ test('Combined reports label equipment dates accurately for matching and differe
     assert.ok(report.summary.includes(f.input.start_date)&&report.summary.includes(f.input.end_date));
     assert.match(report.summary,/設備コメント3件/);
   }
+});
+
+test('現在の予約は予約操作順に関係なく日付・開始時刻順、件名は社員画面だけで解決する',async()=>{
+  const record=(id,date,time,start)=>purgeUiRecord({id,title:id,date,time,start,end:start+30,
+    end_time:time.slice(0,3)+'30',deleted:false,status:'reserved',actual_start:null,actual_end:null,
+    request:{date,time,duration:30,people:3,kind:'meeting',features:['monitor']}});
+  const room={...record('room',today,'13:00',780),title:'Google Calendar',calendar_event_private:true,calendar_event_id:'event'};
+  const records=[record('later','2026-10-21','10:00',600),room,record('first',today,'11:00',660)];
+  let connected=true,reads=0;
+  const ui=await employeeUi({autoKey:false,initialReservations:records,includeLegacyPresets:false,
+    proactiveGoogle:{status:()=>({configured:true,connected,reauthorize:false}),version:()=>1,
+      readDay:async(date,signal,options)=>{
+        reads++;assert.equal(options.includeDescription,false);
+        return [{id:'event',date,time:'13:00',title:'企画会議 <3人>',status:'active'},
+          {id:'hidden',date,time:'14:00',title:'Unrelated',status:'active'}];
+      }}});
+  const card=()=>ui.get('agendaContent').innerHTML;
+  await ui.tab('bookingsTab');
+  assert.equal(ui.get('agendaPage').textContent,'1 / 3');
+  assert.match(card(),/>first</);assert.equal(reads,0);
+  await ui.tab('agendaNext');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(card(),/企画会議 &lt;3人&gt;/);
+  assert.doesNotMatch(card(),/Unrelated/);
+  await ui.tab('agendaNext');assert.match(card(),/>later</);
+  await ui.tab('agendaPrevious');await ui.controller.sync();
+  assert.equal(reads,1);
+  assert.equal((await ui.state()).meetings.find(b=>b.id===room.id).title,'Google Calendar');
+  await ui.click('data-details');assert.match(ui.get('detailText').textContent,/企画会議/);
+  connected=false;await ui.controller.sync();
+  assert.doesNotMatch(ui.get('detailText').textContent,/企画会議/);
+  assert.match(card(),/Google Calendar/);assert.equal(reads,1);
+});
+
+test('日程取得中に接続を解除したら遅れて届いた件名を表示しない。取得失敗時も予約を操作できる',async()=>{
+  const record=purgeUiRecord({title:'Google Calendar',date:today,status:'reserved',deleted:false,
+    actual_start:null,actual_end:null,calendar_event_private:true,calendar_event_id:'event'});
+  record.request.date=today;
+  let connected=true,resolve,reads=0;
+  const ui=await employeeUi({autoKey:false,initialReservations:[record],includeLegacyPresets:false,
+    proactiveGoogle:{status:()=>({configured:true,connected,reauthorize:false}),version:()=>1,
+      readDay:async()=>{
+        if (++reads>1) throw new Error('unavailable');
+        return new Promise(done=>{resolve=done;});
+      }}});
+  await ui.tab('bookingsTab');
+  await new Promise(done=>setImmediate(done));
+  connected=false;await ui.controller.sync();
+  resolve([{id:'event',title:'Late private title',time:'13:00',date:today,status:'active'}]);
+  await new Promise(done=>setImmediate(done));
+  assert.doesNotMatch(ui.get('agendaContent').innerHTML,/Late private title/);
+  connected=true;await ui.controller.sync();
+  await new Promise(done=>setImmediate(done));
+  assert.equal(reads,2);
+  assert.match(ui.get('agendaContent').innerHTML,/Google Calendar/);
+  assert.ok(ui.get('agendaContent').children.some(button=>button.dataset.meetingAction==='start'&&!button.disabled));
 });

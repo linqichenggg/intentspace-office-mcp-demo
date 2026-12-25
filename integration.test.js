@@ -1352,6 +1352,11 @@ test('公開Googleカレンダー：再読込、ワークスペース分離、�
   assert.equal((await call(proactive+'/confirm',other,bookingAction,base)).status,409);
   const booked=await (await call(proactive+'/confirm',cookie,bookingAction,base)).json();
   assert.equal(booked.booking.title,'Google Calendar');
+  const titlePath=proactive+'/booking-titles?date=2026-10-20';
+  const titles=await (await call(titlePath,cookie)).json();
+  assert.deepEqual(titles.titles,{[booked.booking.id]:a.summary});
+  assert.deepEqual((await (await call(titlePath,other)).json()).titles,{});
+  assert.equal((await (await call(office+'/workspace',cookie)).json()).meetings[0].title,'Google Calendar');
   assert.ok(booked.booking.request.features.includes('monitor'));
   assert.equal((await (await call(proactive+'/confirm',cookie,bookingAction,base)).json()).reused,true);
   googleEvents=[rescheduled,b];

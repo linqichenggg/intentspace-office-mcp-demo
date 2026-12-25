@@ -206,6 +206,11 @@ function textPages(text, availableHeight = innerHeight - 190) {
   return pages;
 }
 function renderDetail() {
+  if (detail.bookingId) {
+    const record=employeeRecords().find(r=>r.id===detail.bookingId);
+    if (!record || admin) { $('detailDialog').close(); return; }
+    detail.text=JSON.stringify({...record,title:bookingTitle(record)},null,2);
+  }
   if(detail.improvement){
     const content=improvementDetailContent(detail.improvement);
     if(!content){
@@ -262,7 +267,7 @@ function renderRoomDetails(){
   const size=innerHeight<700?1:2,pages=Math.max(1,Math.ceil(rows.length/size));
   roomBookingPage=Math.max(0,Math.min(roomBookingPage,pages-1));
   $('roomBookingList').innerHTML=rows.length?rows.slice(roomBookingPage*size,(roomBookingPage+1)*size).map(record=>
-    '<article class="roomBooking"><div><time>'+escape(record.time+'–'+record.end_time)+'</time><span>'+escape(t(record.status))+'</span></div><p>'+escape(record.source==='preset'?t('presetSource'):record.title)+'</p></article>').join(''):
+    '<article class="roomBooking"><div><time>'+escape(record.time+'–'+record.end_time)+'</time><span>'+escape(t(record.status))+'</span></div><p>'+escape(record.source==='preset'?t('presetSource'):bookingTitle(record))+'</p></article>').join(''):
     '<p class="roomScheduleEmpty">'+escape(t(room?'roomNoBookings':'roomNotBookable'))+'</p>';
   $('roomBookingPager').hidden=pages<=1;$('roomBookingPage').textContent=(roomBookingPage+1)+' / '+pages;
   $('roomBookingPrevious').disabled=roomBookingPage===0;$('roomBookingNext').disabled=roomBookingPage===pages-1;
@@ -376,7 +381,37 @@ function employeeRecords(){
 function agendaRecords(tab=agendaTab){
   if(tab==='proposals')return plan?.proposals??[];
   const current=workspace?.current_meetings??(workspace?.meetings??[]).filter(r=>!r.deleted&&['reserved','in_progress'].includes(r.status));
-  return tab==='bookings'?current:workspace?.meeting_history??employeeRecords().filter(r=>!current.some(c=>c.id===r.id));
+  if (tab==='bookings') return [...current].sort((a,b)=>a.date.localeCompare(b.date) ||
+    a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
+  return workspace?.meeting_history??employeeRecords().filter(r=>!current.some(c=>c.id===r.id));
+}
+// Titles stay in page memory. Read only a displayed booking's day, never on
+// every workspace poll. Invalidate in-flight reads across reset or disconnect.
+const agendaTitles=new Map();
+function bookingTitle(item) {
+  if (admin || !item?.calendar_event_private || item.assigned_to!=='A' || item.deleted ||
+      (!visitor && !workspace.google_calendar_connected)) return item?.title;
+  const cached=agendaTitles.get(item.date);
+  if (cached && cached.expires>Date.now()) return cached.titles[item.id] ?? item.title;
+  const entry={titles:{},expires:Infinity};
+  agendaTitles.set(item.date,entry);
+  api('proactive/booking-titles?date='+encodeURIComponent(item.date)).then(result=>{
+    if (disposed || agendaTitles.get(item.date)!==entry) return;
+    if (result.instance_id!==workspace.instance_id || result.reset_generation!==workspace.reset_generation) {
+      agendaTitles.delete(item.date);
+      return;
+    }
+    entry.titles=result.titles;
+    entry.expires=Date.now()+60000;
+    if (admin) return;
+    if (agendaTab!=='proposals' && entry.titles[selectedBookingId]) renderAgenda();
+    if ($('roomDialog').open) renderRoomDetails();
+    if ($('detailDialog').open && entry.titles[detail.bookingId]) renderDetail();
+  }).catch(()=>{
+    // Calendar access is optional. Reservation controls must remain usable.
+    entry.expires=Date.now()+10000;
+  });
+  return item.title;
 }
 function latestRecord(record){
   const records=employeeRecords(),seen=new Set();
@@ -408,7 +443,7 @@ function renderAgenda() {
       :item.status==='cancelled'&&item.date>=workspace.today?item.source==='attendance'?(item.organizer_reservation_id?'':'<button class="primary" data-attendance-record="'+escape(item.id)+'">'+t('registerAgain')+'</button>'):'<button class="primary" data-rebook="'+escape(item.id)+'">'+t('rebook')+'</button>':'';
     const status=item.deleted?'deleted':replaced?'rebooked':!active&&item.status==='reserved'?'unstartedHistory':meetingState(item);
     const sourceLabel=item.attendance_source_changed?'attendance_source_changed':item.organizer_reservation_id?'quickLinkedAttendance':'attendanceSource';
-    $('agendaContent').innerHTML='<article class="agendaCard"><span class="statePill">'+t(status)+'</span><h3 class="cardTitle">'+escape(item.title)+'</h3>'+facts({...item,duration:item.request.duration},item.request)+'<p class="equipment">'+escape(item.name)+' / '+item.request.features.map(f=>escape(t(f))).join(', ')+'</p>'+(item.source==='attendance'?'<p class="cardBody">'+t(sourceLabel)+'</p>':'')+'<div class="cardActions">'+actions+'<button data-details="booking">'+t('details')+'</button></div></article>';
+    $('agendaContent').innerHTML='<article class="agendaCard"><span class="statePill">'+t(status)+'</span><h3 class="cardTitle">'+escape(bookingTitle(item))+'</h3>'+facts({...item,duration:item.request.duration},item.request)+'<p class="equipment">'+escape(item.name)+' / '+item.request.features.map(f=>escape(t(f))).join(', ')+'</p>'+(item.source==='attendance'?'<p class="cardBody">'+t(sourceLabel)+'</p>':'')+'<div class="cardActions">'+actions+'<button data-details="booking">'+t('details')+'</button></div></article>';
   }else{
     const a=item.activity;
     const currentRecords=[...(workspace?.reservations??[]),...employeeRecords()];
@@ -520,7 +555,11 @@ async function sync() {
     plan=null;agendaIndex=0;calendarExport=null;calendarReviewReport=null;joinOptions=[];renderJoinOptions();
   }
   const rewound=workspace&&result.clock.date+' '+result.clock.time<workspace.clock.date+' '+workspace.clock.time;
-  const changed=!workspace||restarted||workspace.revision!==result.revision||workspace.today!==result.today;
+  const titlesChanged=restarted || workspace?.google_calendar_connected!==result.google_calendar_connected ||
+    workspace?.reset_generation!==result.reset_generation || workspace?.calendar_revision!==result.calendar_revision ||
+    workspace?.google_calendar_revision!==result.google_calendar_revision;
+  if (titlesChanged) agendaTitles.clear();
+  const changed=!workspace||titlesChanged||workspace.revision!==result.revision||workspace.today!==result.today;
   const deploymentChanged=workspace?.deployment!==result.deployment;
   const purgedChanged=workspace&&(result.purged_ids??[]).some(id=>!(workspace.purged_ids??[]).includes(id));
   if(purgedChanged){
@@ -551,7 +590,7 @@ async function sync() {
   renderCalendarInput();
   if(deploymentChanged)setupLanguage();
   if(changed){renderAgenda();renderMap();if($('roomDialog').open)renderRoomDetails();if(admin&&adminTab==='live'){if(result.admin_crud)await loadReservations();else renderAdmin();}else if(admin&&adminTab==='improvements')renderAdmin();else if(admin&&adminTab==='insights')await insightsUI?.load();else if(admin&&adminTab!=='ai')await runHistory();}
-  if($('detailDialog').open&&detail.improvement)renderDetail();
+  if($('detailDialog').open&&(detail.improvement || (changed && detail.bookingId)))renderDetail();
 }
 function showBooking(id){
   const current=agendaRecords('bookings'),historical=agendaRecords('history');
@@ -754,8 +793,7 @@ $('demoResetConfirm').addEventListener('click',()=>perform(async()=>{
 }));
 $('proposalsTab').addEventListener('click',()=>{agendaTab='proposals';agendaIndex=0;renderAgenda();renderMap();});
 $('bookingsTab').addEventListener('click',()=>{
-  const records=agendaRecords('bookings');
-  selectedBookingId=records.find(m=>m.status==='in_progress')?.id??records.findLast(m=>m.status==='reserved')?.id??selectedBookingId;
+  selectedBookingId=null;
   agendaTab='bookings';agendaIndex=0;renderAgenda();renderMap();
 });
 $('historyTab').addEventListener('click',()=>{agendaTab='history';agendaIndex=0;selectedBookingId=null;renderAgenda();renderMap();});
@@ -769,7 +807,12 @@ $('agendaContent').addEventListener('click',event=>{
   if(button.hasAttribute('data-calendar'))return perform(()=>calendarUI.open());
   if(button.hasAttribute('data-attendance'))return openAttendance(proposal);
   if(button.dataset.attendanceRecord)return openAttendance(null,workspace.meetings.find(m=>m.id===button.dataset.attendanceRecord));
-  if(button.dataset.details)return showDetail(t('details'),button.dataset.details==='booking'?meeting:{questions:plan.questions,...proposal});
+  if(button.dataset.details){
+    if(button.dataset.details!=='booking')return showDetail(t('details'),{questions:plan.questions,...proposal});
+    showDetail(t('details'),{...meeting,title:bookingTitle(meeting)});
+    detail.bookingId=meeting.id;
+    return;
+  }
   if(button.dataset.viewBooking)return showBooking(button.dataset.viewBooking);
   if(button.hasAttribute('data-original')){agendaIndex=plan.proposals.findIndex(p=>p.id===proposal.existing_proposal_id);renderAgenda();renderMap();return;}
   if(button.hasAttribute('data-reuse'))return perform(async()=>{
@@ -786,7 +829,7 @@ $('agendaContent').addEventListener('click',event=>{
   if(button.dataset.meetingAction)return perform(async()=>{
     const action=button.dataset.meetingAction;
     const result=await api('transition',{body:{meeting_id:meeting.id,action}});
-    if(!workspace||result.instance_id!==workspace.instance_id||result.revision>=workspace.revision)workspace={...result,today:[workspace.today,result.clock.date].sort().at(-1)};
+    if(!workspace||result.instance_id!==workspace.instance_id||result.revision>=workspace.revision)workspace={...workspace,...result,today:[workspace.today,result.clock.date].sort().at(-1)};
     if(disposed)return;tell(action==='start'?'started':action==='finish'?'ended':meeting.source==='attendance'?'attendanceRemoved':'cancelDone');showBooking(meeting.id);renderAdmin();
   });
 });

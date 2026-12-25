@@ -507,7 +507,7 @@ export async function handleStoredOfficeRequest(request,storage,{now=()=>new Dat
     '/api/office/equipment/status','/api/office/equipment/comments','/api/office/insights','/api/office/replay','/api/office/replay/day'];
   const proactive='/api/office/proactive';
   if(options.storedProactive){
-    reads.push(arrivalReplayPath,proactive,proactive+'/next-calendar');
+    reads.push(arrivalReplayPath,proactive,proactive+'/next-calendar',proactive+'/booking-titles');
     if(request.method==='GET')reads.push(proactive+'/calendar');
   }
   const readonlyPosts=['/api/office/data/call','/api/office/data/chat','/api/office/improvements'];

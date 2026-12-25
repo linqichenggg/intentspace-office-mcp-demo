@@ -244,6 +244,27 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     return json({today,date,events});
   }
 
+  // Resolve private titles for the employee view only. Never copy them into
+  // the shared booking, admin exports, activity log or downstream prompts.
+  async function bookingTitles(request,url) {
+    const date=dateField.safeParse(url.searchParams.get('date'));
+    if (!date.success) throw new HttpError(400,'calendar_invalid');
+    const {meetings,instance_id,reset_generation}=workspace.snapshot();
+    const linked=meetings.filter(b=>b.calendar_event_private && b.calendar_event_id &&
+      !b.deleted && b.assigned_to==='A' && b.date===date.data);
+    const titles={};
+    if (linked.length && (google.sample || google.status().connected)) {
+      const events=await calendar(date.data,google.sample?'sample':'google',
+        AbortSignal.any([request.signal,AbortSignal.timeout(15000)]),false);
+      const byId=new Map(events.filter(e=>e.status==='active' && e.date===date.data).map(e=>[e.id,e.title]));
+      for (const b of linked) {
+        const title=byId.get(b.calendar_event_id);
+        if (title) titles[b.id]=title;
+      }
+    }
+    return json({instance_id,reset_generation,titles});
+  }
+
   async function editCalendar(request,url){
     const signal=AbortSignal.any([request.signal,AbortSignal.timeout(15000)]);
     if(request.method==='GET'){
@@ -671,6 +692,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
       const locale = url.searchParams.get('locale');
       return json(view(locale === 'ja' || locale === 'en' ? locale : undefined));
     }
+    if (url.pathname === prefix+'/booking-titles' && request.method === 'GET') return bookingTitles(request,url);
     if (url.pathname === prefix+'/next-calendar' && request.method === 'GET') return nextSchedule(request);
     if (url.pathname === prefix+'/calendar')return editCalendar(request,url);
     if (request.method !== 'POST') throw new HttpError(405,'method');
