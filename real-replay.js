@@ -7,10 +7,7 @@
 // were UTC. The written wall-clock time is therefore treated as Japan time (to be confirmed by Bitkey).
 
 import { randomUUID } from 'node:crypto';
-import { createMeetingState } from './meeting-state.js';
-import { createOfficeService, officeRooms } from './office-service.js';
-import { createGoogleCalendar } from './google-calendar.js';
-import { assertSameOrigin, HttpError, json, readJson } from './http-utils.js';
+import { HttpError } from './http-utils.js';
 
 export const REAL_ROOM_MAP = {
   '会議室A': 'tsg-room-a', '会議室B': 'tsg-room-b', '会議室C': 'tsg-room-c', '会議室D': 'office-c04', '会議室E': 'office-m02',
@@ -135,110 +132,59 @@ export function selectArrivalReplay(rows, spaces, {date, gateName, firstTime}) {
 
 export const arrivalReplayPath = '/api/office/arrival-replay';
 export const isArrivalReplayPath = path => path === arrivalReplayPath || path.startsWith(arrivalReplayPath + '/');
-const proactivePath = '/api/office/proactive';
-const replaySpeed = 600;
-const displayTime = ms => new Date(ms).toISOString().slice(11,19);
+// Door times are offsets on a replay timeline, independent of the office date.
+// Only the first entry signals a real arrival in the active simulated workspace.
+const demoLog = {gateName:'デモ入口 / Demo entrance',times:['09:07:18.150','11:28:31.200'],source:'synthetic'};
+// Skip the long gap between the first arrival and re-entry at a faster rate.
+const speed = log => log.entries.length ? 2400 : 600;
+const millis = time => Date.parse('2000-01-01T'+time+'Z');
+const start = millis('09:00:00');
+const position = (log,now) => log.started===null ? log.position
+  : Math.min(millis(log.times[log.entries.length]),log.position+Math.max(0,now-log.started)*speed(log));
 
-export function createArrivalReplay({date,gateName,times}, {
-  elapsed = Date.now, source = 'enterprise_sample', storage
-} = {}) {
-  const stops = times.map(time => Date.parse(date + 'T' + time + 'Z'));
-  const start = Date.parse(date + 'T09:00:00Z');
-  const internal = 'http://127.0.0.1';
-  const now = () => new Date(date + 'T09:00:00+09:00');
-  let memory;
-  const store = storage ?? {
-    load:()=>memory,
-    commit(expected,version){
-      if ((memory?.version ?? 0) !== expected) return false;
-      memory = version;
-      return true;
-    }
+export function doorLog(workspace,now) {
+  const saved=workspace.getDoorLog();
+  const log=saved?.date===workspace.referenceDate()?saved:null;
+  const cursor=log?position(log,now):start;
+  const entries=log?.entries??[], playing=log?.started!=null;
+  const stop=playing?millis(log.times[entries.length]):cursor;
+  return {
+    source:log?.source??'synthetic', gate:log?.gateName??demoLog.gateName,
+    time:new Date(cursor).toISOString().slice(11,19), entries, playing,
+    finished:Boolean(log && entries.length===log.times.length),
+    ...(playing?{play_id:log.playId,remaining_ms:Math.ceil((stop-cursor)/speed(log)),speed:speed(log)}:{}),
   };
+}
 
-  function createWorkspace(persisted) {
-    const workspace = createMeetingState({rooms:officeRooms,now,persisted});
-    if (!persisted) workspace.changeCalendar({
-      action:'create',confirmed:true,operation_id:randomUUID(),expected_revision:0,
-      event:{date,time:'10:30',end_time:'11:00',title:'個人予定 / Personal appointment',people:1,notes:''}
-    },{todayOnly:true});
-    return workspace;
+export async function controlDoorLog(workspace,action,input,{now,loadLog,arrive}) {
+  const date=workspace.referenceDate();
+  let log=workspace.getDoorLog();
+  if (action==='/reset') {
+    workspace.saveDoorLog(null);
+    return;
   }
-
-  function officeAction(office, path, input, signal) {
-    return office(new Request(internal + proactivePath + path,input === undefined ? {} : {
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal
-    }));
-  }
-
-  return async request => {
-    assertSameOrigin(request);
-    const url = new URL(request.url);
-    if (source === 'enterprise_sample' && !['127.0.0.1','localhost','[::1]'].includes(url.hostname))
-      throw new HttpError(403,'local_key_origin');
-    const action = url.pathname.slice(arrivalReplayPath.length);
-    const post = request.method === 'POST';
-    if (post ? !['/play','/pause','/reset','/confirm'].includes(action) : action || request.method !== 'GET')
-      throw new HttpError(404,'invalid_action');
-    const input = post ? await readJson(request,1800) : undefined;
-    const saved = store.load(), version = saved?.version ?? 0;
-    const reset = action === '/reset';
-    const round = !reset && saved
-      ? {...saved.round}
-      : {position:start,started:null,reached:0,locale:'ja'};
-    const workspace = createWorkspace(reset ? undefined : saved?.workspace);
-    const office = createOfficeService({workspace,now,proactiveGoogle:createGoogleCalendar({}),storedProactive:true});
-    let dirty = reset;
-    let confirmation;
-    const t = elapsed();
-    const stop = stops[round.reached];
-    const position = () => round.started === null ? round.position
-      : Math.min(stops[round.reached],round.position + Math.max(0,t - round.started) * replaySpeed);
-
-    // Reconcile the elapsed interval on the next request. The saved clock and plan
-    // survive Worker hibernation, and simultaneous polls can commit the event only once.
-    if (round.started !== null && position() === stop) {
-      workspace.advanceClock(date,times[round.reached].slice(0,5));
-      if (round.reached === 0) {
-        const response = await officeAction(office,'/arrival',{
-          event_id:randomUUID(),employee_id:'A',direction:'enter',locale:round.locale
-        });
-        if (!response.ok) throw new HttpError(409,'replay_arrival_failed');
-      }
-      round.reached++;
-      round.position = stop;
-      round.started = null;
-      dirty = true;
+  if (action==='/play') {
+    if (!log || log.date!==date) {
+      const {gateName,times,source}=await loadLog?.() ?? demoLog;
+      log={date,gateName,times,source,entries:[],position:Math.min(start,millis(times[0])),started:null};
     }
-
-    if (action === '/play' && round.started === null && round.reached < stops.length) {
-      round.started = t;
-      round.locale = input?.locale === 'en' ? 'en' : 'ja';
-      dirty = true;
-    } else if (action === '/pause' && round.started !== null) {
-      round.position = position();
-      round.started = null;
-      dirty = true;
-    } else if (action === '/confirm') {
-      // Keep the just-reconciled arrival pending for the first confirmation.
-      if (dirty || round.position !== stops[0] || round.started !== null)
-        throw new HttpError(409,'replay_confirmation_closed');
-      confirmation = await officeAction(office,'/confirm',input,request.signal);
-      dirty = confirmation.ok;
-    }
-
-    if (dirty && !store.commit(version,{version:version+1,round,workspace:workspace.exportState()}))
+    if (log.started!==null || log.entries.length===log.times.length) return;
+    log.started=now();
+    log.playId=randomUUID();
+    log.locale=input.locale;
+  } else {
+    // Delayed timers (also from other tabs or before reset) cannot start another run.
+    if (!log || log.date!==date || log.started===null || log.playId!==input.play_id)
       throw new HttpError(409,'state_changed');
-    if (confirmation) return confirmation;
-
-    const response = await officeAction(office,'');
-    return json({
-      ...await response.json(),
-      clock:{date,time:displayTime(position())},
-      replay:{source,gate:gateName,playing:round.started !== null,finished:round.reached === stops.length,
-        can_confirm:round.position === stops[0] && round.started === null,
-        entries:times.slice(0,round.reached).map((time,index)=>({time,suggestion_triggered:index===0})),
-        bookings:workspace.snapshot().meetings.length}
-    });
-  };
+    const time=log.times[log.entries.length];
+    log.position=position(log,now());
+    if (log.position===millis(time)) {
+      const triggered=log.entries.length===0 && await arrive({
+        event_id:log.playId,employee_id:'A',direction:'enter',locale:log.locale
+      },time.slice(0,5));
+      log.entries.push({time,suggestion_triggered:triggered});
+    } else if (action==='/tick') return;
+    log.started=null;
+  }
+  workspace.saveDoorLog(log);
 }

@@ -1,3 +1,4 @@
+import { arrivalReplayPath, isArrivalReplayPath, doorLog, controlDoorLog } from './real-replay.js';
 import { createHash } from 'node:crypto';
 import { environmentScenarios, rankArrivalSeats } from './seat-comfort.js';
 import { z } from 'zod';
@@ -183,7 +184,7 @@ async function analyzeEvents({events, pending, snapshot, date, locale, dataset, 
 }
 
 // Transport-independent arrival handler. The preview has one workspace and one demo identity.
-export function createProactiveService({workspace, google, modelConfig, dataset, calendarAgent, recommend, stored=false}) {
+export function createProactiveService({workspace, google, modelConfig, dataset, calendarAgent, recommend, stored=false, loadLog, elapsed=Date.now}) {
   const runs = new Map();
   let active=workspace.getArrivalRun(), calendarRun=workspace.getCalendarRun();
   const calendar = async (date,source,signal,includeDescription) => source === 'sample' ? google.readDay(date,signal) : source === 'google'
@@ -281,7 +282,7 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     const arrivalStatus = runStatus(seat,'arrival'), calendarStatus = runStatus(room,'calendar');
     const arrival = seat ? {date:seat.date,time:seat.time,source:seat.source,event_id:seat.eventId} : undefined;
     return {
-      clock:{date,time},google:google.status(),
+      clock:{date,time},google:google.status(),replay:doorLog(workspace,elapsed()),
       ...(google.sample?{sample_schedule:workspace.employeeCalendar().events.filter(e=>e.date===date&&e.status==='active'),sample_revision:snapshot.calendar_revision,swaps:snapshot.room_swaps}:{}),deployment:stored?'cloud':'local',
       status:seat ? arrivalStatus : calendarStatus,arrival,arrival_status:arrivalStatus,calendar_status:calendarStatus,
       error:seat?.error ?? room?.error,arrival_error:seat?.error,calendar_error:room?.error,
@@ -336,13 +337,13 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
     run.error = error instanceof HttpError ? error.message : error.name === 'TimeoutError' ? 'agent_timeout' : 'arrival_unavailable';
   }
 
-  function receiveArrival(input) {
+  function receiveArrival(input,entryTime='09:05') {
     const snapshot = workspace.snapshot(), previous = current(snapshot);
     const prior = active?.eventId===input.event_id?active:runs.get(input.event_id);
     if (prior && prior.reset === snapshot.reset_generation) return false;
     if (['ready','analyzing'].includes(runStatus(previous,'arrival'))) return false;
     const date = workspace.referenceDate();
-    const time = snapshot.clock.date === date && snapshot.clock.time > '09:05' ? snapshot.clock.time : '09:05';
+    const time = snapshot.clock.date === date && snapshot.clock.time > entryTime ? snapshot.clock.time : entryTime;
     workspace.recordArrival(date,time);
     const next = workspace.snapshot(), connection = google.status();
     const run = {date,time,locale:input.locale,reset:next.reset_generation,eventId:input.event_id,status:'analyzing',
@@ -565,6 +566,20 @@ export function createProactiveService({workspace, google, modelConfig, dataset,
 
   async function handler(request) {
     const url = new URL(request.url);
+    if (isArrivalReplayPath(url.pathname)) {
+      const action=url.pathname.slice(arrivalReplayPath.length);
+      if (!action && request.method==='GET') {
+        const replay=doorLog(workspace,elapsed());
+        return json({clock:{date:workspace.referenceDate(),time:replay.time},replay});
+      }
+      if (request.method!=='POST' || !['/play','/pause','/reset','/tick'].includes(action))
+        throw new HttpError(404,'invalid_action');
+      const schema=action==='/tick'||action==='/pause'?localeInput.extend({play_id:z.string().uuid()}):localeInput;
+      const input=schema.safeParse(await readJson(request,500));
+      if (!input.success) throw new HttpError(400,'arrival_invalid');
+      await controlDoorLog(workspace,action,input.data,{now:elapsed,loadLog,arrive:receiveArrival});
+      return json(view(input.data.locale));
+    }
     if (url.pathname === prefix && request.method === 'GET') {
       const locale = url.searchParams.get('locale');
       return json(view(locale === 'ja' || locale === 'en' ? locale : undefined));

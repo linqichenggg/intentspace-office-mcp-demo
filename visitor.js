@@ -2,7 +2,7 @@
 import {randomUUID} from 'node:crypto';
 import {createMeetingState, historicalDemoReservations, HISTORICAL_DEMO_ANCHOR, jstDate} from './meeting-state.js';
 import {officeRooms, handleStoredOfficeRequest} from './office-service.js';
-import {createArrivalReplay, createRealReplay, isArrivalReplayPath} from './real-replay.js';
+import {createRealReplay} from './real-replay.js';
 import {createEquipmentFeedback} from './equipment-feedback.js';
 import {summarizeEnterpriseComfort} from './seat-comfort.js';
 import {HttpError, json, readJson, assertSameOrigin} from './http-utils.js';
@@ -62,8 +62,6 @@ function visitorReports(){
   return {comfortSummary,equipmentData,replayData};
 }
 let reports;
-const beforePlay={date:'2026-04-08',gateName:'デモ入口 / Demo entrance',times:['09:07:18.150','11:28:31.200']};
-
 // One optimistic transaction covers both the office and door replay. A reset
 // changes the instance ID, invalidating old tabs and in-flight confirmations.
 export async function visitorRequest(request,storage,now=()=>new Date()) {
@@ -91,18 +89,13 @@ export async function visitorRequest(request,storage,now=()=>new Date()) {
     state=initialState(now);
     changed=true;
     response=json({reset:true});
-  }else if(isArrivalReplayPath(path)){
-    const replay=createArrivalReplay(beforePlay,{source:'synthetic',storage:{
-      load:()=>state.replay,commit:(_,v)=>{state={...state,replay:v};changed=true;return true;}
-    }});
-    response=await replay(request);
   }else{
     if(path.includes('/google/')||path.endsWith('/proactive/calendar')||path.endsWith('/workspace/reset'))
       throw new HttpError(404,'invalid_action');
     reports??=visitorReports();
     response=await handleStoredOfficeRequest(request,{
       load:()=>({version,state}),
-      commit:(_,next)=>{state={...next,replay:state.replay};changed=true;return true;}
+      commit:(_,next)=>{state=next;changed=true;return true;}
     },{now,storedProactive:true,visitorCalendar,...reports});
   }
   if(response.ok && (changed?!storage.commit(version,{...state,visitor_day:today}):(storage.load()?.version??0)!==version))throw new HttpError(409,'state_changed');

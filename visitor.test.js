@@ -160,3 +160,35 @@ test('Home cards follow actual start and finish, including an early finish',asyn
   assert.equal(finished.booking.name,booking.name);
   assert.equal((await api('workspace')).current_meetings.length,0);
 });
+
+test('Door replay uses visitor calendar, manual arrival, bookings and reset in one round',async()=>{
+  let instant=Date.parse('2026-12-27T00:00:00Z');
+  const api=guest(()=>new Date(instant));
+  await api('workspace');
+  const rooms=await api('proactive/check-calendar',{locale:'ja'});
+  const first=await api('arrival-replay/play',{locale:'ja'});
+  instant+=1000;
+  const result=await api('arrival-replay/tick',{play_id:first.replay.play_id});
+  const desk=result.cards.find(c=>c.kind==='desk');
+  assert.equal(desk.time,'09:07');
+  assert.equal(desk.end_time,'10:30');
+  assert.equal(result.arrival.source,'sample');
+  assert.equal(result.cards.length,rooms.cards.length+1);
+  assert.equal((await api('proactive/arrival',arrive())).plan_id,desk.plan_id);
+  await api('proactive/confirm',confirm(desk));
+  await api('proactive/confirm',confirm(result.cards.find(c=>c.time==='13:00')));
+  const current=await api('workspace');
+  assert.equal(current.meetings.length,2);
+  assert.equal(current.reservations.length,42);
+  await api('arrival-replay/reset',{});
+  const replay=await api('arrival-replay/play',{});
+  instant+=1500;
+  const kept=await api('arrival-replay/tick',{play_id:replay.replay.play_id});
+  assert.equal(kept.replay.entries[0].suggestion_triggered,false);
+  assert.equal(kept.cards.filter(c=>c.status==='confirmed').length,2);
+  await api('workspace/demo/reset',resetBody(current));
+  const fresh=await api('proactive');
+  assert.equal(fresh.replay.entries.length,0);
+  assert.equal(fresh.arrival_status,'waiting');
+  assert.equal((await api('workspace')).reservations.length,40);
+});

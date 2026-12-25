@@ -1,3 +1,4 @@
+import { arrivalReplayPath, isArrivalReplayPath } from './real-replay.js';
 import { createProactiveService } from './proactive-service.js';
 import { triggerForPath, INSIGHT_DECISIONS } from './office-insights.js';
 import { layoutRooms, layoutSeats, layoutPosition } from './office-layout.js';
@@ -105,7 +106,7 @@ export async function recommendOfficeRooms(request,bookings,today,{includeSeeded
 }
 
 // Local-only, bounded, page-scoped simulation sessions. No company data or disk writes.
-export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeIntentWithGpt,dayParser=parseDayPlanWithGpt,answerer=answerQuestion,improvementAgent=runOfficeImprovementAgent,calendarAgent=runCalendarAgent,equipmentData=null,equipmentAgent=runEquipmentFeedbackAgent,workspace:providedWorkspace,comfortSummary=null,replayData=null,initialReservations=[],includeLegacyPresets=false,proactiveGoogle=null,proactiveModelConfig,storedProactive=false}={}) {
+export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeIntentWithGpt,dayParser=parseDayPlanWithGpt,answerer=answerQuestion,improvementAgent=runOfficeImprovementAgent,calendarAgent=runCalendarAgent,equipmentData=null,equipmentAgent=runEquipmentFeedbackAgent,workspace:providedWorkspace,comfortSummary=null,replayData=null,initialReservations=[],includeLegacyPresets=false,proactiveGoogle=null,proactiveModelConfig,loadLog,storedProactive=false}={}) {
   const sessions=new Map();
   const workspace=providedWorkspace??createMeetingState({rooms:officeRooms,now,initialReservations,includeLegacyPresets});
   const todayOnly=Boolean(proactiveGoogle);
@@ -120,7 +121,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
     return recommendCalendar(need,[...all.values()],today);
   };
   const proactive=proactiveGoogle&&createProactiveService({
-    workspace, google:proactiveGoogle, modelConfig:proactiveModelConfig, calendarAgent, recommend:recommendWorkspace, stored:storedProactive,
+    workspace, loadLog, elapsed:()=>now().getTime(), google:proactiveGoogle, modelConfig:proactiveModelConfig, calendarAgent, recommend:recommendWorkspace, stored:storedProactive,
     dataset:(date,bookings)=>officeDataset(date,bookings,false)
   });
   const ttl=30*60*1000;
@@ -138,7 +139,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
     assertSameOrigin(request);purge();
     const path=new URL(request.url).pathname;
     const today=workspace.referenceDate();
-    if (proactive && (path === '/api/office/proactive' || path.startsWith('/api/office/proactive/'))) {
+    if (proactive && (isArrivalReplayPath(path) || path === '/api/office/proactive' || path.startsWith('/api/office/proactive/'))) {
       if (!storedProactive&&!['127.0.0.1','localhost','[::1]'].includes(new URL(request.url).hostname)) throw new HttpError(403,'local_key_origin');
       return proactive(request);
     }
@@ -506,7 +507,7 @@ export async function handleStoredOfficeRequest(request,storage,{now=()=>new Dat
     '/api/office/equipment/status','/api/office/equipment/comments','/api/office/insights','/api/office/replay','/api/office/replay/day'];
   const proactive='/api/office/proactive';
   if(options.storedProactive){
-    reads.push(proactive,proactive+'/next-calendar');
+    reads.push(arrivalReplayPath,proactive,proactive+'/next-calendar');
     if(request.method==='GET')reads.push(proactive+'/calendar');
   }
   const readonlyPosts=['/api/office/data/call','/api/office/data/chat','/api/office/improvements'];
@@ -515,6 +516,7 @@ export async function handleStoredOfficeRequest(request,storage,{now=()=>new Dat
   writes.push('/api/office/calendar/analyze','/api/office/calendar/export','/api/office/calendar/review',
     '/api/office/insights/decision','/api/office/insights/import-batch');
   if(options.storedProactive){
+    for(const suffix of ['/play','/pause','/tick','/reset'])writes.push(arrivalReplayPath+suffix);
     for(const suffix of ['/arrival','/refresh','/check-calendar','/confirm','/release','/react','/google/connect','/google/disconnect'])writes.push(proactive+suffix);
     if(request.method==='POST')writes.push(proactive+'/calendar');
   }

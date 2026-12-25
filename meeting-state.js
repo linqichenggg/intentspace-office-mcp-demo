@@ -153,6 +153,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
   const googleEdits=new Map(structuredClone(persisted?.google_calendar_edits??[]));
   let googleCalendarRevision=persisted?.google_calendar_revision??0;
   let swaps=structuredClone(persisted?.room_swaps??{count:0,minutes:0,last:null});
+  let doorLog=structuredClone(persisted?.door_log??null);
   let arrivalRun=structuredClone(persisted?.arrival_run??null);
   let calendarRun=structuredClone(persisted?.calendar_run??null);
   const savedTemperature=persisted?.arrival_temperature_preference;
@@ -242,7 +243,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     swaps={count:0,minutes:0,last:null};
     records.length=0;events.length=0;plans.clear();seedChanges.clear();operations.clear();clearPreviews.clear();
     employeeCalendar.reset();
-    googleEdits.clear();googleCalendarRevision++;arrivalRun=null;calendarRun=null;
+    googleEdits.clear();googleCalendarRevision++;arrivalRun=null;calendarRun=null;doorLog=null;
     arrivalTemperature=null;
     includePresets=false;resetGeneration++;revision++;
     batch2Imported=false;insights=null;insightsDirty=true;
@@ -732,7 +733,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     // Persist only state needed for later actions; MCP traces remain in the response, not storage.
     const storedPlans=[...plans].filter(([,p])=>now().getTime()-p.created<30*60000).map(([id,p])=>[id,{...p,proposals:p.proposals.map(({trace,excluded,...proposal})=>proposal)}]);
     const state=structuredClone({room_swaps:swaps,schema_version:1,instance_id:instanceId,revision,reset_generation:resetGeneration,
-      include_presets:includePresets,purged_ids:[...purgedIds],demo_history_initialized:historyInitialized,demo_batch2_imported:batch2Imported,insights,employee_calendar:employeeCalendar.exportState(),google_calendar_edits:[...googleEdits],google_calendar_revision:googleCalendarRevision,arrival_run:arrivalRun,calendar_run:calendarRun,clock:demoClock,records,events,plans:storedPlans,seed_changes:[...seedChanges],operations:[...operations],
+      include_presets:includePresets,purged_ids:[...purgedIds],demo_history_initialized:historyInitialized,demo_batch2_imported:batch2Imported,insights,employee_calendar:employeeCalendar.exportState(),google_calendar_edits:[...googleEdits],google_calendar_revision:googleCalendarRevision,door_log:doorLog,arrival_run:arrivalRun,calendar_run:calendarRun,clock:demoClock,records,events,plans:storedPlans,seed_changes:[...seedChanges],operations:[...operations],
       clear_previews:[...clearPreviews].filter(([,p])=>p.expires>now().getTime()),arrival_temperature_preference:arrivalTemperature});
     while(JSON.stringify(state).length>1500000&&state.plans.length>1)state.plans.shift();
     if(new TextEncoder().encode(JSON.stringify(state)).byteLength>1800000)throw new HttpError(422,'workspace_limit');
@@ -742,6 +743,7 @@ export function createMeetingState({rooms, now=()=>new Date(),persisted,initialR
     hasCancelledPlan:planId=>records.some(r=>r.plan_id===planId && (r.deleted||r.status==='cancelled')),
     clearGoogleEdits(){googleEdits.clear();googleCalendarRevision++;revision++;},
     applyGoogleCalendarEdits,saveGoogleCalendarEdit,googleCalendarRevision:()=>googleCalendarRevision,
+    getDoorLog:()=>structuredClone(doorLog),saveDoorLog:log=>{doorLog=structuredClone(log);},
     getArrivalRun:()=>structuredClone(arrivalRun),saveArrivalRun:run=>{arrivalRun=structuredClone(run);},replaceArrivalProposal,
     arrivalTemperaturePreference:()=>arrivalTemperature,
     getCalendarRun:()=>structuredClone(calendarRun),saveCalendarRun:run=>{calendarRun=structuredClone(run);},

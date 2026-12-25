@@ -1,11 +1,12 @@
+import { errorResponse } from './http-utils.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRealReplay, wallClock, classifyBooking, replayFrame, selectArrivalReplay, createArrivalReplay } from './real-replay.js';
+import { createRealReplay, wallClock, classifyBooking, replayFrame, selectArrivalReplay } from './real-replay.js';
 import { createOfficeService, officeRooms, handleStoredOfficeRequest } from './office-service.js';
 import { createHistoricalDemoState } from './meeting-state.js';
 import { renderReplayShell, renderReplayMap, renderReplaySide, peakMinute, dayStats, clockText } from './replay-ui.js';
 import { translator, messages } from './ui-i18n.js';
-import { errorResponse } from './http-utils.js';
+import { createGoogleCalendar } from './google-calendar.js';
 import { handleCloudRequest } from './cloud-api.js';
 
 // Fictional rows in the supplier's column layout. They include IDs that must never be returned.
@@ -131,93 +132,102 @@ test('入室ログ再生：初回だけ提案し、確認してから模擬予�
   const data = selectArrivalReplay(logs,spaces,{date,gateName,firstTime:'09:07:18.150'});
   assert.deepEqual(data,{date,gateName,times:['09:07:18.150','11:28:31.200']});
   assert.equal(selectArrivalReplay(logs,spaces,{date,gateName,firstTime:'09:06:00.000'}),null);
-  let instant = 0, saved;
-  const storage = {
-    load:()=>structuredClone(saved),
-    commit(expected,state) {
-      if ((saved?.version??0) !== expected) return false;
-      saved=structuredClone(state);
-      return true;
-    }
-  };
-  const advance = ms => {instant += ms;};
-  const base = '/api/office/arrival-replay';
-  const call = async (path='',body,origin='http://127.0.0.1') => {
-    const request = new Request('http://127.0.0.1'+base+path,{
-      method:body===undefined?'GET':'POST',
-      headers:{Origin:origin,'Content-Type':'application/json'},
-      ...(body===undefined?{}:{body:JSON.stringify(body)})
+  let instant=Date.parse('2026-12-27T00:00:00Z'), reads=0;
+  const now=()=>new Date(instant);
+  const storage=roomStorage();
+  const call=async(path,body,origin='http://127.0.0.1')=>{
+    const request=new Request('http://127.0.0.1/api/office/'+path,{
+      method:body?'POST':'GET',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:body?JSON.stringify(body):undefined
     });
-    let response;
-    try { response=await createArrivalReplay(data,{elapsed:()=>instant,storage})(request); }
-    catch(error) { response=errorResponse(error); }
-    return {status:response.status,body:await response.json()};
+    const response=await handleStoredOfficeRequest(request,storage,{now,withDemoHistory:true,storedProactive:true,
+      loadLog:async()=>({...data,source:'enterprise_sample'}),
+      proactiveGoogle:{version:()=>1,status:()=>({connected:true,configured:true}),readDay:async day=>{
+        assert.equal(day,'2026-12-27');
+        reads++;
+        return [{date:day,time:'10:15',end_time:'11:00',title:'Today',timed:true,blocking:true,kind:'default',status:'active'}];
+      }}
+    });
+    return response.json();
   };
-  const state = async () => (await call()).body;
-  const ready = async () => {
-    const view = await state();
-    assert.equal(view.status,'ready');
-    return view;
-  };
-
-  const initial = await state();
-  assert.deepEqual(initial.clock,{date,time:'09:00:00'});
-  assert.equal(initial.status,'waiting');
-  assert.equal((await call('/play',{},'http://different.test')).status,403);
-  await call('/play',{locale:'en'});
-  advance(730);
-  assert.deepEqual((await state()).replay.entries,[]);
-  await call('/pause',{});
-  advance(100);
-  assert.equal((await state()).status,'waiting');
-  await call('/play',{locale:'en'});
-  advance(1);
-  const proposed = await ready();
-  assert.equal(proposed.clock.time,'09:07:18');
+  const play=()=>call('arrival-replay/play',{locale:'en'});
+  const tick=({replay})=>call('arrival-replay/tick',{play_id:replay.play_id});
+  await assert.rejects(call('arrival-replay/play',{},'https://other.test'),{status:403});
+  const initial=await call('proactive');
+  assert.equal(initial.replay.time,'09:00:00');
+  const start=await play();
+  instant+=730;
+  const paused=await call('arrival-replay/pause',{play_id:start.replay.play_id});
+  assert.equal(paused.replay.playing,false);
+  assert.deepEqual(paused.replay.entries,[]);
+  instant+=1000;
+  assert.equal((await call('proactive')).status,'waiting');
+  const resumed=await play();
+  instant++;
+  await assert.rejects(tick(start),{status:409});
+  const proposed=await tick(resumed);
+  assert.equal(proposed.replay.time,'09:07:18');
   assert.deepEqual(proposed.replay.entries,[{time:data.times[0],suggestion_triggered:true}]);
-  assert.equal(proposed.replay.bookings,0);
-  assert.equal(proposed.cards.length,1);
-  const [card] = proposed.cards;
-  assert.deepEqual([card.kind,card.time,card.end_time],['desk','09:07','10:30']);
+  assert.equal(proposed.arrival.source,'google');
+  assert.equal(proposed.status,'ready');
+  assert.equal(proposed.clock.date,'2026-12-27');
+  assert.equal((await call('workspace')).meetings.length,0);
+  const [card]=proposed.cards;
+  assert.deepEqual([card.kind,card.time,card.end_time],['desk','09:07','10:15']);
   assert.doesNotMatch(JSON.stringify(proposed),/PRIVATE-/);
+  assert.equal((await call('proactive')).plan_id,proposed.plan_id);
   const choice={plan_id:proposed.plan_id,proposal_id:card.id,space_id:card.candidates[0].id};
-  assert.equal((await call('/confirm',{...choice,confirmed:false})).status,400);
-  assert.equal((await state()).replay.bookings,0);
-  assert.equal((await call('/confirm',{...choice,confirmed:true})).status,200);
-  assert.equal((await call('/confirm',{...choice,confirmed:true})).body.reused,true);
-  assert.equal((await state()).replay.bookings,1);
-  await call('/play',{});
-  advance(15_000);
-  const finished = await state();
-  assert.equal(finished.clock.time,'11:28:31');
+  await assert.rejects(call('proactive/confirm',{...choice,confirmed:false}),{status:400});
+  assert.equal((await call('workspace')).meetings.length,0);
+  const confirm=()=>call('proactive/confirm',{...choice,confirmed:true});
+  const {booking}=await confirm();
+  assert.equal((await confirm()).reused,true);
+  const current=await call('workspace');
+  assert.equal(current.meetings[0].id,booking.id);
+  assert.equal(current.reservations.length,41);
+  const before=reads;
+  const next=await play();
+  instant+=15000;
+  const finished=await tick(next);
+  assert.equal(finished.replay.time,'11:28:31');
+  assert.equal(finished.clock.time,'09:07');
   assert.equal(finished.plan_id,proposed.plan_id);
   assert.deepEqual(finished.replay.entries.map(x=>x.suggestion_triggered),[true,false]);
   assert.equal(finished.cards[0].status,'confirmed');
-  assert.equal(finished.replay.bookings,1);
-  assert.equal((await call('/confirm',{...choice,confirmed:true})).status,409);
-
-  assert.equal((await call('/reset',{})).body.status,'waiting');
-  await call('/play',{});
-  advance(731);
-  const again = await ready();
-  assert.notEqual(again.plan_id,proposed.plan_id);
-  await call('/play',{});
-  advance(15_000);
-  const skipped = await state();
-  assert.equal(skipped.replay.bookings,0);
-  assert.equal(skipped.plan_id,again.plan_id);
-  assert.equal(skipped.replay.can_confirm,false);
+  const rewind=await call('arrival-replay/reset',{});
+  assert.equal(rewind.plan_id,proposed.plan_id);
+  assert.equal(rewind.replay.time,'09:00:00');
+  const again=await play();
+  instant+=1000;
+  assert.equal((await tick(again)).replay.entries[0].suggestion_triggered,false);
+  assert.equal(reads,before);
+  assert.equal((await call('workspace')).meetings.length,1);
+  const last=await play();
+  await call('workspace/demo/reset',{instance_id:current.instance_id,revision:current.revision,confirmed:true});
+  await assert.rejects(tick(last),{status:409});
+  assert.equal((await call('proactive')).replay.playing,false);
+  assert.equal((await call('workspace')).meetings.length,0);
 });
 
+function roomStorage(){
+  let saved;
+  return {load:()=>structuredClone(saved),commit:(version,state)=>{
+    if ((saved?.version??0)!==version) return false;
+    saved={version:version+1,state:structuredClone(state)};
+    return true;
+  }};
+}
+
 test('公開入室ログ再生：架空データを使い、ブラウザーごとに再生状態を保持する', async () => {
-  const data = {date:'2026-04-08',gateName:'Demo entrance',times:['09:07:18.150','11:28:31.200']};
   const base = '/api/office/arrival-replay', origin = 'https://demo.test';
-  let instant = 2000;
+  let instant = Date.parse('2026-12-27T00:00:00Z');
   const rooms = new Map();
   const env = {
     OFFICE_WORKSPACES:{getByName(id) {
-      if (!rooms.has(id)) rooms.set(id,createArrivalReplay(data,{source:'synthetic',elapsed:()=>instant}));
-      return {fetch:rooms.get(id)};
+      if (!rooms.has(id)) rooms.set(id,roomStorage());
+      return {fetch:req=>handleStoredOfficeRequest(req,rooms.get(id),{
+        now:()=>new Date(instant),storedProactive:true,proactiveGoogle:createGoogleCalendar({})
+      })};
     }},
     ASSETS:{fetch:request=>new Response(new URL(request.url).pathname)}
   };
@@ -233,10 +243,10 @@ test('公開入室ログ再生：架空データを使い、ブラウザーご�
   assert.notEqual(cookie,otherCookie);
   assert.equal((await first.json()).replay.source,'synthetic');
   assert.equal((await call(base+'/play',{cookie,body:{},from:'https://different.test'})).status,403);
-  assert.equal((await call(base+'/play',{cookie,body:{}})).status,200);
+  const playing=await (await call(base+'/play',{cookie,body:{}})).json();
   instant += 1000;
-  const advanced = await (await call(base,{cookie})).json();
+  const advanced = await (await call(base+'/tick',{cookie,body:{play_id:playing.replay.play_id}})).json();
   assert.equal(advanced.cards[0].kind,'desk');
   assert.equal(advanced.replay.entries.length,1);
-  assert.equal((await (await call(base,{cookie:otherCookie})).json()).status,'waiting');
+  assert.equal((await (await call(base,{cookie:otherCookie})).json()).replay.entries.length,0);
 });

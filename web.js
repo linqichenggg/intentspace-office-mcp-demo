@@ -15,7 +15,7 @@ import { createHistoricalDemoState } from './meeting-state.js';
 import { parse } from 'csv-parse/sync';
 import { summarizeEnterpriseComfort } from './seat-comfort.js';
 import { createEquipmentFeedback } from './equipment-feedback.js';
-import { createRealReplay, selectArrivalReplay, createArrivalReplay, isArrivalReplayPath } from './real-replay.js';
+import { createRealReplay, selectArrivalReplay } from './real-replay.js';
 import { createHash } from 'node:crypto';
 import { parseEnv } from 'node:util';
 
@@ -93,13 +93,14 @@ function loadArrivalReplay() {
     const date = setting('OFFICE_ARRIVAL_REPLAY_DATE');
     const gateName = setting('OFFICE_ARRIVAL_REPLAY_GATE');
     const firstTime = setting('OFFICE_ARRIVAL_REPLAY_FIRST_TIME');
+    if (!date && !gateName && !firstTime) return undefined;
     if (!date || !gateName || !firstTime) throw new HttpError(503,'replay_unavailable');
     const [logs,spaces] = await Promise.all(['activityLogs.csv','spaces.csv'].map(
       name=>readFile(comfortDirectory+'/'+name,'utf8').then(text=>parse(text,{columns:true,bom:true,skip_empty_lines:true}))
     ));
     const data = selectArrivalReplay(logs,spaces,{date,gateName,firstTime});
     if (!data) throw new HttpError(503,'replay_unavailable');
-    return createArrivalReplay(data);
+    return {...data,source:'enterprise_sample'};
   })().catch(()=>{
     arrivalReplay = undefined;
     throw new HttpError(503,'replay_unavailable');
@@ -117,7 +118,7 @@ const google=createGoogleCalendar({
   clientId:process.env.GOOGLE_CALENDAR_CLIENT_ID,clientSecret:process.env.GOOGLE_CALENDAR_CLIENT_SECRET,
   redirectUri:frontendOrigin+'/oauth/google/callback',includeDescription:true
 });
-const handleOfficeRequest=createOfficeService({comfortSummary,equipmentData,replayData,workspace,
+const handleOfficeRequest=createOfficeService({comfortSummary,equipmentData,replayData,workspace,loadLog:loadArrivalReplay,
   proactiveGoogle:google,proactiveModelConfig:localApiConfig});
 
 function sendResponse(res,response) {
@@ -181,10 +182,6 @@ const server = createServer(async (req,res) => {
       if(isVisitor(input)){
         assertSameOrigin(input);
         sendResponse(res,await cloudOfficeRequest(input,previewVisitors));return;
-      }
-      if (isArrivalReplayPath(url.pathname)) {
-        const replay = await loadArrivalReplay();
-        sendResponse(res,await replay(input));return;
       }
       const request=await withLocalApiKey(input,async()=>(await localApiConfig()).key);
       await withDemoApiKey(request,loadDemoCredential);

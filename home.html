@@ -11,10 +11,6 @@
     <header class="appHeader wood arrivalHeader">
       <a class="brand" id="arrivalBrand" href="/"><span class="brandMark" aria-hidden="true">❖</span>IntentSpace</a>
       <div class="arrivalNavigation">
-        <nav class="arrivalModes" id="arrivalModes" aria-label="表示モード" hidden>
-          <a class="arrivalLink" id="arrivalTodayLink" href="/">今日の提案</a>
-          <a class="arrivalLink" id="arrivalReplayLink" href="/arrival-replay">入室ログ再生</a>
-        </nav>
         <nav class="arrivalActions" id="arrivalActions" aria-label="オフィス画面">
           <a class="arrivalLink" id="manualLink" href="/office.html">手動で予定を組む</a>
           <a class="arrivalLink" id="homeAdminLink" href="/admin">管理者</a>
@@ -64,10 +60,6 @@
           <p id="nextScheduleStatus" class="arrivalBasis" role="status">カレンダーを確認しています。</p>
           <ul id="nextScheduleEvents" hidden></ul>
         </section>
-        <section class="nextSchedule" id="replayTimeline" aria-labelledby="replayTimelineHeading" hidden>
-          <div class="nextScheduleHeading"><h2 id="replayTimelineHeading">入室記録</h2></div>
-          <ul id="replayEvents" aria-live="polite"></ul>
-        </section>
       </section>
       <aside class="wood arrivalControls">
         <section id="calendarControls" aria-labelledby="sourceHeading">
@@ -83,10 +75,16 @@
         </section>
         <section aria-labelledby="simulationHeading">
           <h2 id="simulationHeading">入室シミュレーション</h2>
-          <p id="replayGate" hidden></p>
           <p id="clockLabel">模擬時刻 <time id="officeClock"></time></p>
           <button id="simulateArrival" class="primary" disabled>社員 A を入室させる</button>
-          <button id="resetArrivalReplay" disabled hidden>再生をリセット</button>
+          <button type="button" id="playArrivalReplay" disabled aria-controls="replayTimeline">入室ログを再生</button>
+          <div id="replayTimeline" hidden>
+            <p id="replayGate"></p>
+            <div class="doorClock"><span id="replayTimelineHeading">入室記録</span><time id="replayClock"></time></div>
+            <ul id="replayEvents" aria-live="polite"></ul>
+            <button type="button" id="resetArrivalReplay" disabled>ログだけ巻き戻す</button>
+            <p id="replayResetHint">提案と予約はそのまま残ります。</p>
+          </div>
         </section>
       </aside>
     </div>

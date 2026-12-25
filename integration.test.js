@@ -722,7 +722,7 @@ test('分離フロントエンド：静的資産とAPI転送を分け、OAuthの
     request.on('error',reject);
     request.end(body);
   });
-  assert.match(await (await call('/arrival-replay')).text(),/arrivalReplayLink/);
+  assert.match(await (await call('/arrival-replay')).text(),/playArrivalReplay/);
   assert.equal((await call('/office-service.js')).status,404);
   assert.equal(seen.length,0);
 

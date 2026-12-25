@@ -379,8 +379,7 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
 .arrivalLink{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:6px 14px;border:1px solid var(--edge);border-radius:5px;color:var(--paper);text-decoration:none;font-size:13px}
 .arrivalLink:hover{background:#fff1c711}
 .arrivalNavigation{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
-.arrivalActions,.arrivalModes{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.arrivalModes .arrivalLink[aria-current="page"]{background:var(--leaf);border-color:var(--leaf);color:#263420;font-weight:700}
+.arrivalActions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .arrivalLayout{display:grid;grid-template-columns:minmax(0,1fr) minmax(218px,27%);gap:18px;align-items:start}
 .arrivalMain,.arrivalControls{padding:clamp(16px,3vw,26px)}
 .arrivalHeading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:22px}
@@ -423,8 +422,14 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
 .nextScheduleTime{color:var(--muted);font-variant-numeric:tabular-nums;font-size:12px}
 .nextSchedule .arrivalBasis{margin-top:6px}
 .arrivalError{color:var(--warn);font-size:13px;line-height:1.6;margin:12px 0 0}
-.arrivalReplay .arrivalControls{display:block}
-.arrivalReplay .arrivalControls section{border:0;margin:0;padding:0}
+#playArrivalReplay{margin-top:8px}
+#replayTimeline{margin-top:12px;padding:10px 12px;background:#30251d99;border-radius:5px}
+#replayTimeline p{font-size:12px;margin:0;overflow-wrap:anywhere}
+.doorClock,#replayEvents time{font-variant-numeric:tabular-nums;color:var(--water)}
+.doorClock{display:flex;justify-content:space-between;gap:6px;font-size:14px;margin-top:6px}
+#replayEvents{list-style:none;padding:0;margin:0;font-size:13px}
+#replayEvents li{display:grid;gap:3px;border-top:1px solid #dbc39645;padding-top:8px;margin-top:8px}
+#replayTimeline #resetArrivalReplay{font-size:13px;margin:10px 0 6px;min-height:36px}
 @media(max-width:660px){
   .arrivalLayout{grid-template-columns:1fr}
   .arrivalControls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:15px}
@@ -479,7 +484,7 @@ body.arrivalHome{overflow:auto;min-height:100%;color:var(--paper)}
   .arrivalShell{padding:12px 10px 30px}
   .arrivalHome .arrivalHeader{gap:9px;margin-bottom:12px;padding:11px}
   .arrivalNavigation{justify-content:flex-start;gap:6px;width:100%}
-  .arrivalModes,.arrivalActions{width:100%;display:flex;flex-wrap:wrap}
+  .arrivalActions{width:100%;display:flex;flex-wrap:wrap}
   .arrivalLink{flex:1 1 auto;padding-inline:8px;font-size:12px}
   .tourIntro{padding:13px;gap:9px;margin-bottom:12px}
   .tourIntro p{font-size:13px}

@@ -11,10 +11,9 @@ const en = locale === 'en';
 const t = translator(locale);
 const apiSession = new ApiSession();
 apiSession.bindNavigation();
-const replayMode = location.pathname === '/arrival-replay';
 const strings = en ? {
   admin:'Admin',consentContinue:'Continue to Google',consentCancel:'Back',
-  modes:'Display mode',officeNavigation:'Office pages',
+  officeNavigation:'Office pages',
   consentCloud:'IntentSpace reads event titles, times and meeting details from your primary Google calendar to display schedules and suggest spaces. The server stores suggestion titles and edits in a workspace linked to this browser. Disconnecting clears these suggestions and edits. Simulated bookings remain. Google Calendar remains read-only.',
   consentLocal:'IntentSpace reads your primary calendar. While this page is open, the local Agent sends relevant event titles, descriptions, locations, times, headcounts and booking details to the configured OpenAI account when generating and updating room suggestions. You can disconnect from this page. Google Calendar remains read-only.',
   schedule:'Next day’s schedule',scheduleLoading:'Loading schedule…',scheduleEmpty:'No events scheduled.',
@@ -52,20 +51,15 @@ const strings = en ? {
   conflict:'This space or time changed. Simulate arrival again to refresh availability.',
   more:'Check Google Calendar for the remaining events.',google_unavailable:'Google Calendar could not be reached. Try again.',
   failed:'The request failed. Try again.',
-  replayTitle:'Entry log replay',replayEvents:'Door events',replayPlay:'Play',replayPause:'Pause',
-  replayResume:'Continue to the next entry',replayDone:'Replay complete',replayReset:'Reset replay',
-  replayWaiting:'Play the log to trigger a seat suggestion automatically when employee A arrives.',
-  replayFirst:'Employee A arrived. Seat suggestion triggered.',
-  replayAgain:'Employee A returned. The first suggestion was kept.',
-  replaySuffix:' · Historical door log · Sample calendar',
-  replaySampleSuffix:' · Simulated door log · Sample calendar',
-  replayPast:'This suggested slot has passed in the replay.',
+  replayEvents:'Entry log',replayPlay:'Play entry log',replayPause:'Pause entry log',
+  replayResume:'Play next entry',replayDone:'Replay complete',replayReset:'Rewind log only',
+  replayKeep:'Suggestions and bookings stay in place.',
+  replayFirst:'A arrived. Seat search triggered.',replayExisting:'A arrived. Existing suggestions kept.',
+  replayAgain:'A returned. No new request.',
   replay_unavailable:'The selected entry logs could not be loaded on this computer.',
-  replay_arrival_failed:'The arrival could not be processed. Reset the replay and try again.',
-  replay_confirmation_closed:'Confirm the booking at the first arrival pause.'
 } : {
   admin:'管理者',consentContinue:'Google で続ける',consentCancel:'戻る',
-  modes:'表示モード',officeNavigation:'オフィス画面',
+  officeNavigation:'オフィス画面',
   consentCloud:'主カレンダーの件名・時刻・会議情報を、予定表示と場所の提案に使います。提案に使った件名や補足内容は、このブラウザーに紐づくサーバー上のワークスペースに保存されます。接続を解除すると提案と補足は消去され、模擬予約は残ります。Google Calendar は読み取り専用です。',
   consentLocal:'主カレンダーの予定を読み取ります。この画面を開いている間、会議室の提案を作成・更新するときに、対象予定の件名・説明・場所・時刻・人数と予約情報を設定済みの OpenAI アカウントへ送信します。この画面で接続を解除できます。Google Calendar は読み取り専用です。',
   schedule:'次の予定',scheduleLoading:'カレンダーを確認しています。',scheduleEmpty:'予定はありません。',
@@ -103,19 +97,14 @@ const strings = en ? {
   conflict:'空き状況が変わりました。もう一度入室して提案を更新してください。',
   more:'残りの予定は Google Calendar で確認してください。',google_unavailable:'Google Calendar にアクセスできませんでした。もう一度お試しください。',
   failed:'処理に失敗しました。もう一度お試しください。',
-  replayTitle:'入室ログ再生',replayEvents:'入室記録',replayPlay:'再生する',replayPause:'一時停止',
-  replayResume:'次の入室まで再生',replayDone:'再生完了',replayReset:'再生をリセット',
-  replayWaiting:'再生すると、社員 A の入室時に自動で座席が提案されます。',
-  replayFirst:'社員 A が入室。座席を提案しました。',
-  replayAgain:'社員 A が再入室。最初の提案を維持しました。',
-  replaySuffix:' ・ 実データの入室ログ ・ サンプル日程',
-  replaySampleSuffix:' ・ 模擬入室ログ ・ サンプル日程',
-  replayPast:'再生時刻がこの提案の時間帯を過ぎました。',
+  replayEvents:'入室記録',replayPlay:'入室ログを再生',replayPause:'ログを一時停止',
+  replayResume:'次の入室まで再生',replayDone:'再生完了',replayReset:'ログだけ巻き戻す',
+  replayKeep:'提案と予約はそのまま残ります。',
+  replayFirst:'社員 A が入室。座席を検索しました。',replayExisting:'社員 A が入室。現在の提案を維持しました。',
+  replayAgain:'再入室。新たな提案は行いません。',
   replay_unavailable:'このパソコンで対象の入室ログを読み込めませんでした。',
-  replay_arrival_failed:'入室を処理できませんでした。再生をリセットしてください。',
-  replay_confirmation_closed:'最初の入室で一時停止したときに予約を確認してください。'
 };
-const api = replayMode ? '/api/office/arrival-replay' : '/api/office/proactive';
+const api = '/api/office/proactive';
 let state;
 let demoAi = null;
 let busy = false, requestingSuggestions = false;
@@ -140,7 +129,7 @@ const errorMessage = code => {
 
 document.documentElement.lang = locale;
 applyLanguage(locale);
-document.title = (replayMode?strings.replayTitle:strings.heading) + ' | IntentSpace';
+document.title = strings.heading + ' | IntentSpace';
 for (const [id,key] of Object.entries({arrivalHeading:'heading',manualLink:'manual',sourceHeading:'calendar',
   connectGoogle:'connect',disconnectGoogle:'disconnect',simulationHeading:'simulation',simulateArrival:'enter',
   nextScheduleHeading:'schedule',nextScheduleStatus:'scheduleLoading',homeAdminLink:'admin',
@@ -158,26 +147,12 @@ function manualUrl(date,eventId) {
 }
 $('manualLink').href = manualUrl();
 $('homeAdminLink').href = '/admin?lang='+locale+suffix;
-$('arrivalModes').setAttribute('aria-label',strings.modes);
 $('arrivalActions').setAttribute('aria-label',strings.officeNavigation);
 $('arrivalBrand').href = '/?lang='+locale+suffix;
-$('arrivalTodayLink').href = $('arrivalBrand').href;
-$('arrivalTodayLink').textContent = strings.heading;
-$('arrivalReplayLink').href = '/arrival-replay?lang='+locale+suffix;
-$('arrivalReplayLink').textContent = strings.replayTitle;
-$(replayMode?'arrivalReplayLink':'arrivalTodayLink').setAttribute('aria-current','page');
-$('arrivalModes').hidden = false;
-if (replayMode) {
-  document.body.classList.add('arrivalReplay');
-  $('arrivalHeading').textContent = strings.replayTitle;
-  $('simulationHeading').textContent = strings.simulation;
-  $('arrivalHint').textContent = strings.replayWaiting;
-  $('simulateArrival').textContent = strings.replayPlay;
-  $('replayTimelineHeading').textContent = strings.replayEvents;
-  $('resetArrivalReplay').textContent = strings.replayReset;
-  for (const id of ['calendarControls','nextSchedule']) $(id).hidden = true;
-  for (const id of ['replayTimeline','replayGate','resetArrivalReplay']) $(id).hidden = false;
-}
+$('replayTimelineHeading').textContent=strings.replayEvents;
+$('resetArrivalReplay').textContent=strings.replayReset;
+$('replayResetHint').textContent=strings.replayKeep;
+if (location.pathname==='/arrival-replay') history.replaceState(null,'',$('arrivalBrand').href);
 
 $('useGoogleAi').checked=false;
 if(visitor){
@@ -188,22 +163,21 @@ if(visitor){
   $('tourReset').hidden=false;
   $('tourReset').textContent=en?'Reset demo':'デモをリセット';
   $('tourReset').onclick=()=>perform(async()=>{
-    const snapshot=await sampleApi('workspace');
+    const snapshot=await workspaceApi('workspace');
     if(!window.confirm(visitorResetText(en)))return;
-    await sampleApi('workspace/demo/reset',{instance_id:snapshot.instance_id,revision:snapshot.revision,confirmed:true});
+    await workspaceApi('workspace/demo/reset',{instance_id:snapshot.instance_id,revision:snapshot.revision,confirmed:true});
     apiSession.clear();
     location.replace('/?lang='+locale+suffix);
   });
   $('tourCalendar').textContent=en?'Edit sample calendar':'サンプル日程を編集';
-  $('tourCalendar').hidden=replayMode;
-  if(replayMode)$('tourHint').textContent=en?'Play the sample door log to see automatic seat suggestions.':'模擬ログを再生すると、入室に合わせて座席が提案されます。';
+  $('tourCalendar').hidden=false;
   $('manualLink').textContent=en?'Employee / AI planning':'社員・AI に相談';
   $('homeAdminLink').textContent=en?'Admin / Insights':'総務・改善提案';
   strings.calendarReady=en?'Based on the sample calendar.':'サンプル日程に基づく提案です。';
   strings.calendarWaiting=en?'No meetings to suggest for this date.':'この日に提案できる会議はありません。';
 }
-async function sampleApi(path,body){
-  const response=await visitorFetch('/api/office/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+async function workspaceApi(path,body){
+  const response=await requestOffice('/api/office/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
   const result=await response.json();
   if(!response.ok)throw new Error(result.error);
   return result;
@@ -213,7 +187,7 @@ function changeParty(eventId){
     const e=state.sample_schedule.find(item=>item.id===eventId);
     if(e?.people!==8)throw new Error('state_changed');
     const {title,date,time,end_time,notes}=e;
-    await sampleApi('calendar',{action:'update',operation_id:crypto.randomUUID(),event_id:e.id,
+    await workspaceApi('calendar',{action:'update',operation_id:crypto.randomUUID(),event_id:e.id,
       confirmed:true,expected_revision:state.sample_revision,event:{title,date,time,end_time,notes,people:3}});
     state=await call('/check-calendar',calendarBody(),true);
     renderCards();
@@ -475,7 +449,7 @@ function roomChange(card) {
 function renderCards() {
   const cards = state.cards ?? [];
   const planId = state.plan_id;
-  const key = JSON.stringify([planId,cards,state.replay?.finished,state.sample_revision]);
+  const key = JSON.stringify([planId,cards,state.sample_revision]);
   if (renderedCards === key) return;
   renderedCards = key;
   $('arrivalCards').replaceChildren(...cards.map(card => {
@@ -502,10 +476,6 @@ function renderCards() {
       article.append(node('p','arrivalBooked',strings[card.status]+' · '+card.booking.name));
       if (card.downsize) article.append(node('p','arrivalBasis',card.downsize.name+' → '+card.booking.name+
         (en?' · Released '+card.downsize.minutes+' min (simulation)':' ・ 元の部屋を'+card.downsize.minutes+'分解放しました（模擬）')));
-      return article;
-    }
-    if (state.replay?.finished && card.status === 'proposed') {
-      article.append(node('p','arrivalBasis',strings.replayPast));
       return article;
     }
     if (card.status !== 'proposed') {
@@ -536,7 +506,7 @@ function renderCards() {
       ? strings.next+' · '+card.next_event.time+' '+card.next_event.title
       : strings.free;
     if (!card.downsize) article.append(node('p','arrivalBasis',reason));
-    if (!replayMode && card.kind === 'desk') {
+    if (card.kind === 'desk') {
       if (card.reason) article.append(node('p','arrivalReactionReason',card.reason));
       article.append(renderDeskReactions(card,card.plan_id ?? planId));
     }
@@ -579,7 +549,7 @@ function render() {
   if(visitor){
     $('tourReset').disabled=busy;
     $('tourCalendar').href=manualUrl(state.clock.date);
-    if(!replayMode && state.swaps?.count)$('tourHint').textContent=en
+    if(state.swaps?.count)$('tourHint').textContent=en
       ?'Room changes: '+state.swaps.count+' · '+state.swaps.minutes+' min released. Open Admin to review suggestions.'
       :'部屋の変更 '+state.swaps.count+' 件、元の部屋を '+state.swaps.minutes+' 分解放。次は「総務・改善提案」へ。';
   }
@@ -590,21 +560,13 @@ function render() {
   $('arrivalStatusPanel').dataset.phase = phase;
   const heading = phase === 'ready' && !state.cards?.some(card=>card.kind==='desk') ? strings.empty : strings[phase];
   if ($('arrivalStatus').textContent !== heading) $('arrivalStatus').textContent = heading;
-  const source = replayMode
-    ? (state.replay.source === 'synthetic' ? strings.replaySampleSuffix : strings.replaySuffix)
-    : (arrival?.source === 'google' ? strings.googleSuffix : strings.sampleSuffix);
+  const source = arrival?.source === 'google' ? strings.googleSuffix : strings.sampleSuffix;
   const hint = phase === 'ready'
     ? strings.arrived+arrival.time+source
     : phase === 'error' ? (state.arrival_error || state.error ? errorMessage(state.arrival_error ?? state.error) : strings.errorHint)
-    : replayMode && phase === 'waiting' ? strings.replayWaiting : strings[phase+'Hint'];
+    : strings[phase+'Hint'];
   if ($('arrivalHint').textContent !== hint) $('arrivalHint').textContent = hint;
-  if (replayMode) {
-    renderReplay();
-    renderCards();
-    for (const button of document.querySelectorAll('[data-confirm-arrival]'))
-      button.disabled = busy || !state.replay.can_confirm;
-    return;
-  }
+  renderReplay();
   const {google} = state;
   $('manualLink').href = manualUrl(google.connected?state.clock.date:null);
   $('simulateArrival').textContent = phase==='stale'?strings.update:strings.enter;
@@ -643,33 +605,72 @@ function render() {
   for (const button of document.querySelectorAll('[data-confirm-arrival], [data-arrival-reaction]')) button.disabled = busy;
 }
 
+// Animate locally and ask the server to reconcile only at a door event.
+// The ordinary homepage refresh also restores an in-progress log after reload.
+let replayTimer, lastReplay;
 function renderReplay() {
-  const {replay} = state;
-  $('replayGate').textContent = replay.source === 'synthetic'
-    ? replay.gate + (en?' · Simulated door log':' ・ 模擬入室ログ') : replay.gate;
-  $('simulateArrival').textContent = replay.finished ? strings.replayDone
-    : replay.playing ? strings.replayPause : replay.entries.length ? strings.replayResume : strings.replayPlay;
-  $('simulateArrival').disabled = busy || replay.finished || state.status === 'analyzing' || state.status === 'error';
-  $('resetArrivalReplay').disabled = busy;
-  const eventsKey = JSON.stringify(replay.entries);
-  if (eventsKey === renderedReplayEvents) return;
-  renderedReplayEvents = eventsKey;
-  $('replayEvents').replaceChildren(...replay.entries.map(event=>{
-    const row = node('li');
-    row.append(node('time','nextScheduleTime',event.time.slice(0,8)),
-      node('span','',event.suggestion_triggered?strings.replayFirst:strings.replayAgain));
+  const {replay}=state;
+  const button=$('playArrivalReplay');
+  button.disabled=busy || !replay || replay.finished || state.arrival_status==='analyzing';
+  if (!replay) return;
+  button.textContent=replay.finished?strings.replayDone:replay.playing?strings.replayPause
+    :replay.entries.length?strings.replayResume:strings.replayPlay;
+  $('resetArrivalReplay').disabled=busy;
+  $('replayTimeline').hidden=!replay.playing && !replay.entries.length && replay.time==='09:00:00';
+  if (lastReplay===replay) return;
+  lastReplay=replay;
+  clearInterval(replayTimer);
+  $('replayGate').textContent=replay.source==='synthetic'?(en?'Demo entrance · Simulated':'デモ入口 ・ 模擬ログ'):replay.gate;
+  $('replayClock').textContent=replay.time;
+  if (replay.playing) {
+    const start=performance.now(), origin=Date.parse('2000-01-01T'+replay.time+'Z');
+    const replayDeadline=start+replay.remaining_ms;
+    replayTimer=setInterval(()=>{
+      if (busy || stateRead || document.hidden) return;
+      const now=performance.now();
+      if (now>=replayDeadline) {
+        clearInterval(replayTimer);
+        void controlReplay('tick');
+      } else $('replayClock').textContent=new Date(origin+(now-start)*replay.speed).toISOString().slice(11,19);
+    },100);
+  }
+  const key=JSON.stringify(replay.entries);
+  if (key===renderedReplayEvents) return;
+  renderedReplayEvents=key;
+  $('replayEvents').replaceChildren(...replay.entries.map((event,index)=>{
+    const row=node('li');
+    row.append(node('time','',event.time.slice(0,8)),
+      node('span','',index?strings.replayAgain:event.suggestion_triggered?strings.replayFirst:strings.replayExisting));
     return row;
   }));
 }
 
+function controlReplay(action) {
+  const {play_id}=state.replay;
+  return perform(async()=>{
+    try {
+      state=await workspaceApi('arrival-replay/'+action,{
+        locale,...(action==='tick'||action==='pause'?{play_id}:{})
+      });
+    } catch (error) {
+      // A reset or a tick from another tab may have invalidated this timer.
+      if (error.message!=='state_changed') throw error;
+      state=await call('?locale='+locale);
+    }
+    if (action==='tick' && state.replay.entries.length===1 && !state.replay.playing) {
+      requestAnimationFrame(()=>document.querySelector('[data-kind="desk"]')?.scrollIntoView({block:'center'}));
+    }
+  });
+}
+
 function refresh(checkOnReturn = false) {
   if (!stateRead) {
-    const checkCalendar = state && !replayMode && !document.hidden && !busy && (visitor || state?.google.connected) &&
+    const checkCalendar = state && !document.hidden && !busy && (visitor || state?.google.connected) &&
       (checkOnReturn || Date.now() - lastCalendarCheck >= calendarCheckInterval);
     if (checkCalendar) lastCalendarCheck = Date.now();
-    const request = checkCalendar ? call('/check-calendar',calendarBody(),true) : call(replayMode?'':'?locale='+locale);
+    const request = checkCalendar ? call('/check-calendar',calendarBody(),true) : call('?locale='+locale);
     stateRead = request.then(data=>{
-      if (!replayMode && (visitor || data.google.connected) && !busy) {
+      if ((visitor || data.google.connected) && !busy) {
         if (checkCalendar || !state) {
           roomDate=data.calendar_date;
           roomPage=data.calendar_page;
@@ -702,10 +703,6 @@ async function perform(action) {
 }
 
 $('simulateArrival').addEventListener('click',()=>perform(async()=>{
-  if (replayMode) {
-    state = await call(state.replay.playing?'/pause':'/play',{locale});
-    return;
-  }
   selected.clear();
   requestingSuggestions=true;render();
   try{
@@ -741,10 +738,8 @@ $('useGoogleAi').addEventListener('change',()=>{lastCalendarCheck=0;});
 $('refreshCalendarSuggestions').addEventListener('click',()=>perform(async()=>{
   state = await call('/refresh',calendarBody(),true);
 }));
-$('resetArrivalReplay').addEventListener('click',()=>perform(async()=>{
-  selected.clear();
-  state = await call('/reset',{});
-}));
+$('playArrivalReplay').onclick=()=>controlReplay(state.replay.playing?'pause':'play');
+$('resetArrivalReplay').onclick=()=>controlReplay('reset');
 $('connectGoogle').addEventListener('click',()=>{
   $('calendarConsentText').textContent=state.deployment==='cloud'?strings.consentCloud:strings.consentLocal;
   $('calendarConsent').showModal();
@@ -770,15 +765,15 @@ window.addEventListener('pageshow',event=>{
 if (query.get('google') === 'error') notify(strings.connectFailed);
 if (query.has('google')) history.replaceState(null,'','/?lang='+locale+suffix);
 refresh().then(()=>{
-  if (!replayMode && (visitor || state?.google.connected) && !document.hidden && !busy) return refresh(true);
-}).catch(error=>{notify(errorMessage(error.message));if(!replayMode)renderSchedule(null,strings.scheduleError);});
+  if ((visitor || state?.google.connected) && !document.hidden && !busy) return refresh(true);
+}).catch(error=>{notify(errorMessage(error.message));renderSchedule(null,strings.scheduleError);});
 document.addEventListener('visibilitychange',async()=>{
   if (document.hidden || busy) return;
   const previous = scheduleKey;
   try {
     if (stateRead) await stateRead.catch(()=>{});
     await refresh(true);
-    if (!replayMode && scheduleKey === previous) void refreshSchedule(true);
+    if (scheduleKey === previous) void refreshSchedule(true);
   } catch (error) {
     notify(errorMessage(error.message));
   }
@@ -786,10 +781,10 @@ document.addEventListener('visibilitychange',async()=>{
 // Keep replay and asynchronous seat feedback responsive without polling an idle workspace every two seconds.
 let lastHomeRead=Date.now();
 setInterval(()=>{
-  if (document.hidden || busy || stateRead || (replayMode && !state?.replay.playing)) return;
+  if (document.hidden || busy || stateRead) return;
   const now=Date.now();
   const calendarDue=(visitor || state?.google.connected) && now-lastCalendarCheck>=calendarCheckInterval;
-  if (!replayMode && !calendarDue && state?.arrival_status!=='analyzing' && now-lastHomeRead<10000) return;
+  if (!calendarDue && state?.arrival_status!=='analyzing' && now-lastHomeRead<10000) return;
   lastHomeRead=now;
   refresh().catch(error=>notify(errorMessage(error.message)));
-},replayMode ? 300 : 1000);
+},1000);
