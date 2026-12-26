@@ -1547,7 +1547,7 @@ test('クラウドGPT：Keyを保存せず、復元後も提案の確認と真�
   assert.ok(!JSON.stringify(storage.load()).includes(fakeKey));
 });
 
-test('公開デモAI：ホストとワークスペースをまたいで一つの日次枠を使用し、枠不足は送信前に拒否',async t=>{
+test('公開デモAI：通常モードではホストとワークスペースをまたいで一つの日次枠を使用し、枠不足は送信前に拒否',async t=>{
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
   const ledger=createDemoAiLedger((sql,...bindings)=>db.prepare(sql).get(...bindings));
   const day=demoQuotaDay(),stores=new Map();let providerCalls=0;
@@ -1587,8 +1587,9 @@ test('公開デモAI：ホストとワークスペースをまたいで一つの
   const initialQuota=(await config(b)).demo_ai;
   assert.equal(initialQuota.model,'gpt-5.6-luna');
   assert.equal(initialQuota.free_group_tokens,10_000_000);
-  assert.equal(initialQuota.limit_tokens,800_000);
-  assert.equal(initialQuota.remaining_tokens,800_000);
+  assert.equal(initialQuota.mode,'normal');
+  assert.equal(initialQuota.limit_tokens,3_000_000);
+  assert.equal(initialQuota.remaining_tokens,3_000_000);
   const body={...cloudPlan,mode:'gpt',model:'gpt-4.1-mini'};
   assert.equal((await call(a,'day-plan',{body})).status,401);
   assert.equal((await call(a,'day-plan',{body,cookie:cookieA,headers:{Origin:'https://elsewhere.test'}})).status,403);
@@ -1598,9 +1599,9 @@ test('公開デモAI：ホストとワークスペースをまたいで一つの
   assert.equal((await invalidCalendar.json()).error,'calendar_invalid');
   const parsed=await call(a,'day-plan',{body,cookie:cookieA});
   assert.equal(parsed.status,200);assert.equal((await parsed.json()).proposals[0].status,'proposed');
-  assert.equal((await config(b)).demo_ai.remaining_tokens,799_877);
-  assert.equal(ledger.reserve(day,799_878),false);
-  assert.equal(ledger.reserve(day,799_877),true);
+  assert.equal((await config(b)).demo_ai.remaining_tokens,2_999_877);
+  assert.equal(ledger.reserve(day,2_999_878),false);
+  assert.equal(ledger.reserve(day,2_999_877),true);
   assert.equal((await config(a)).demo_ai.remaining_tokens,0);
   const exhausted=await call(b,'day-plan',{body,cookie:cookieB});
   assert.equal(exhausted.status,429);assert.equal((await exhausted.json()).error,'demo_ai_quota_exhausted');
@@ -1610,6 +1611,49 @@ test('公開デモAI：ホストとワークスペースをまたいで一つの
   delete env.OFFICE_DEMO_OPENAI_API_KEY;
   assert.equal((await call(a,'day-plan',{body,cookie:cookieA})).status,401);
   assert.equal((await config(a)).demo_ai.configured,false);
+});
+
+test('Demo AI keeps existing usage once, isolates both modes and never borrows across them',async t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const ledger=createDemoAiLedger((sql,...args)=>db.prepare(sql).get(...args));
+  const env={OFFICE_DEMO_OPENAI_API_KEY:fakeKey,DEMO_AI_QUOTA:{getByName:()=>ledger}};
+  const origin='https://demo.test';
+  const visitor={'X-IntentSpace-Mode':'visitor'};
+  const get=async(headers,path='/api/office/config')=>{
+    const response=await handleCloudRequest(new Request(origin+path,{headers}),env,fixture);
+    return (await response.json()).demo_ai;
+  };
+  const legacyDay=new Date().toISOString().slice(0,10);
+  assert.ok(ledger.reserve(legacyDay,239096));
+  assert.equal((await get({})).remaining_tokens,3_000_000);
+  const v=await get(visitor);
+  assert.equal(v.mode,'visitor');
+  assert.equal(v.limit_tokens,6_000_000);
+  assert.equal(v.remaining_tokens,5_760_904);
+  assert.deepEqual(await get(visitor,'/api/config'),v);
+  let calls=0;
+  const send=async(headers,path)=>{
+    const request=await withCloudDemoAi(new Request(origin+path,{method:'POST',
+      headers:{Origin:origin,'X-IntentSpace-Key-Source':'demo',...headers}}),env);
+    await requestModel(readApiKey(request),{input:'Test',max_output_tokens:600},undefined,async()=>{
+      calls++;return Response.json({usage:{total_tokens:111}});
+    });
+  };
+  await send(visitor,'/api/chat');
+  await send(visitor,'/api/office/day-plan');
+  assert.equal((await get(visitor)).remaining_tokens,5_760_682);
+  assert.equal((await get({})).remaining_tokens,3_000_000);
+  assert.ok(ledger.reserve(legacyDay,5_760_682));
+  await assert.rejects(send(visitor,'/api/office/data/chat'),{status:429});
+  await send({},'/api/office/day-plan');
+  assert.equal((await get({})).remaining_tokens,2_999_889);
+  assert.ok(ledger.reserve(demoQuotaDay(),2_999_889));
+  ledger.settle(legacyDay,-20_000);
+  await assert.rejects(send({},'/api/chat'),{status:429});
+  await send(visitor,'/api/office/data/chat');
+  assert.equal((await get(visitor)).remaining_tokens,19_889);
+  assert.equal((await get({})).remaining_tokens,0);
+  assert.equal(calls,4);
 });
 
 test('クラウドGPT待機中のリセット：古い提案を保存せず、消去状態を維持する',async()=>{

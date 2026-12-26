@@ -4,6 +4,7 @@ import { errorKey, translator } from './ui-i18n.js';
 const $ = id => document.getElementById(id);
 const session = new ApiSession();
 const params=new URLSearchParams(location.search);
+const modeHeaders=params.get('demo')==='1'?{'X-IntentSpace-Mode':'visitor'}:{};
 const language=params.get('lang')==='en'?'en':'ja';
 document.querySelector('.brand').href='/?lang='+language+(params.get('demo')==='1'?'&demo=1':'&mode=normal');
 let aiEnabled = false;
@@ -110,7 +111,7 @@ $('askForm').addEventListener('submit', async event => {
   $('aiStatus').textContent = 'GPT が質問を確認し、必要な MCP ツールを呼び出しています…';
   try {
     const request = session.begin(question);
-    const response = await fetch('/api/chat', { method: 'POST', ...request, cache: 'no-store' });
+    const response = await fetch('/api/chat', { method: 'POST', ...request, headers:{...request.headers,...modeHeaders}, cache: 'no-store' });
     const result = await response.json();
     if (currentGeneration !== generation) return;
     if (!response.ok) {const error=new Error(result.error||'genericError');error.status=response.status;throw error;}
@@ -127,7 +128,7 @@ $('askForm').addEventListener('submit', async event => {
 window.addEventListener('pagehide', clearSession);
 window.addEventListener('pageshow', event => { if (event.persisted) clearSession(); });
 try {
-  const response = await fetch('/api/config', { cache: 'no-store' });
+  const response = await fetch('/api/config', { headers:modeHeaders, cache: 'no-store' });
   if (!response.ok) throw new Error();
   const config = await response.json();
   session.configureLocal({available:config.local_key_available===true,model:config.local_model});
@@ -146,6 +147,7 @@ try {
     const number = value => Intl.NumberFormat('ja').format(value);
     $('historyDemoAiQuota').textContent = translator('ja')('demoAiQuota')
       .replace('{model}',demoAi.model).replace('{free}',number(demoAi.free_group_tokens))
+      .replace('{mode}',translator('ja')(demoAi.mode==='visitor'?'demoVisitorBudget':'demoNormalBudget'))
       .replace('{cap}',number(demoAi.limit_tokens)).replace('{left}',number(demoAi.remaining_tokens));
   }
 } catch {

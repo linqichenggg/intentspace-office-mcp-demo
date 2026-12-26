@@ -2412,6 +2412,22 @@ test('本地Key读取：配置变更可重新读取，失败不阻止办公室�
   assert.match(bad.get('notice').textContent,/\.env.local/);assert.ok((await bad.state()).instance_id);assert.equal(bad.get('keyBadge').textContent,'GPT not connected');
 });
 
+test('Local demo AI charges the selected mode and both limits reset at 09:00 JST',async t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  let time=new Date('2026-12-26T08:59:59+09:00');
+  const meter=createDemoAi(db,{now:()=>time});
+  for(const visitor of [true,false]){
+    await requestModel(meter.credential('test_demo_shared_key_123456',visitor),
+      {input:'Test',max_output_tokens:800},undefined,
+      async()=>Response.json({usage:{total_tokens:visitor?123:456}}));
+  }
+  assert.equal(meter.status(true).remaining_tokens,5_999_877);
+  assert.equal(meter.status(false).remaining_tokens,2_999_544);
+  time=new Date('2026-12-26T09:00:00+09:00');
+  assert.equal(meter.status(true).remaining_tokens,6_000_000);
+  assert.equal(meter.status(false).remaining_tokens,3_000_000);
+});
+
 test('デモAI枠：同時呼び出しを抑止し、応答の使用量で精算し、UTCの日付が変わると再開',async t=>{
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
   let time='2026-10-20T23:58:00Z';

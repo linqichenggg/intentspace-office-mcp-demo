@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { answerQuestion, readApiKey, parseLocalApiConfig, withLocalApiKey, withDemoApiKey, createDemoAi, demoAiStatus } from './llm.js';
+import { answerQuestion, readApiKey, parseLocalApiConfig, withLocalApiKey, withDemoApiKey, createDemoAi, demoAiStatus, demoQuotaDay } from './llm.js';
 import { assertSameOrigin, readJson, json, HttpError, errorResponse, loopbackHttpOrigin } from './http-utils.js';
 import { withMcpClient, handleReadOnlyMcp } from './mcp-client.js';
 import { data } from './data.js';
@@ -45,15 +45,15 @@ async function demoQuota() {
   }
   return configuredDemo;
 }
-async function loadDemoCredential() {
+async function loadDemoCredential(visitor=false) {
   const key=demoKey(await localApiValues());
   if(!key)throw new HttpError(401,'demo_ai_unconfigured');
-  return (await demoQuota()).credential(key);
+  return (await demoQuota()).credential(key,visitor);
 }
-async function officeConfigMetadata() {
+async function officeConfigMetadata(visitor=false) {
   const values=await localApiValues(), config=parseLocalApiConfig(values), configured=!!demoKey(values);
   return {local_key_available:!!config.key,local_model:config.model,
-    demo_ai:{...(configured?(await demoQuota()).status():demoAiStatus()),configured}};
+    demo_ai:{...(configured?(await demoQuota()).status(visitor):demoAiStatus(0,demoQuotaDay(new Date(),visitor))),configured}};
 }
 
 const previous=process.env.OFFICE_WORKSPACE_SNAPSHOT?JSON.parse(process.env.OFFICE_WORKSPACE_SNAPSHOT):null;
@@ -143,7 +143,7 @@ const previewVisitors={OFFICE_WORKSPACES:{getByName(name){
       if(visitorSessions.size>100)visitorSessions.delete(visitorSessions.keys().next().value);
       return true;
     }};
-    await withDemoApiKey(request,loadDemoCredential);
+    await withDemoApiKey(request,()=>loadDemoCredential(true));
     return visitorRequest(request,storage);
   }};
 }}};
@@ -174,7 +174,7 @@ const server = createServer(async (req,res) => {
     }
     if(url.pathname==='/api/office/config'&&req.method==='GET'){
       assertSameOrigin(incoming());
-      const metadata=await officeConfigMetadata();
+      const metadata=await officeConfigMetadata(isVisitor(incoming()));
       sendResponse(res,json(isVisitor(incoming())?{local_key_available:false,demo_ai:metadata.demo_ai}:metadata));return;
     }
     if(url.pathname.startsWith('/api/office/')){
@@ -192,14 +192,14 @@ const server = createServer(async (req,res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/config') {
       assertSameOrigin(incoming());
-      sendResponse(res,json({ ai_enabled: dataMode === 'synthetic', data_mode: dataMode, deployment: 'local', endpoint: 'https://api.openai.com/v1/responses',...await (dataMode==='synthetic'?officeConfigMetadata():localConfigMetadata()) }));return;
+      sendResponse(res,json({ ai_enabled: dataMode === 'synthetic', data_mode: dataMode, deployment: 'local', endpoint: 'https://api.openai.com/v1/responses',...await (dataMode==='synthetic'?officeConfigMetadata(isVisitor(incoming())):localConfigMetadata()) }));return;
     }
     if (req.method === 'POST' && url.pathname === '/api/chat') {
       if (dataMode !== 'synthetic') throw new HttpError(403, '企業サンプルの外部 AI 送信は無効です。架空データで起動してください');
       const inputRequest = incoming();
       assertSameOrigin(inputRequest);
       const request = await withLocalApiKey(inputRequest,async()=>(await localApiConfig()).key);
-      const apiKey = readApiKey(await withDemoApiKey(request,loadDemoCredential));
+      const apiKey = readApiKey(await withDemoApiKey(request,()=>loadDemoCredential(isVisitor(request))));
       const input = await readJson(request);
       const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(90000)]);
       const result=await withMcpClient(data,client=>answerQuestion(client,apiKey,input,{signal}));

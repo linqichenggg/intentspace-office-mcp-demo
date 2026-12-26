@@ -8,28 +8,30 @@ const workspaceCookie='__Host-intentspace-workspace';
 const workspaceToken=/^[a-f0-9]{64}$/;
 const publicAssets=new Set(['/home.html','/home.js','/index.html','/styles.css','/app.js','/ai.js','/session.js','/office.html','/office.css','/office.js','/ui-i18n.js','/office-layout.js','/calendar-ui.js','/equipment-feedback-ui.js','/insights-ui.js','/replay-ui.js','/markdown-it.js']);
 
-// Both public hostnames and all workspace cookies share the budget for this key.
+// One ledger across both hostnames and all workspace cookies, with separate mode budgets.
+const visitorMode = request => request.headers.get('X-IntentSpace-Mode')==='visitor';
 const demoQuota = env => env.DEMO_AI_QUOTA.getByName('public-demo');
 
-async function cloudAiConfig(env) {
+async function cloudAiConfig(env,request) {
   const config={local_key_available:false};
   if (!env.DEMO_AI_QUOTA) return config;
   const configured=Boolean(env.OFFICE_DEMO_OPENAI_API_KEY);
-  const charged=configured?await demoQuota(env).used(demoQuotaDay()):0;
-  return {...config,demo_ai:{...demoAiStatus(charged),configured}};
+  const day=demoQuotaDay(new Date(),visitorMode(request));
+  const charged=configured?await demoQuota(env).used(day):0;
+  return {...config,demo_ai:{...demoAiStatus(charged,day),configured}};
 }
 
 export async function withCloudDemoAi(request, env) {
   return withDemoApiKey(request,()=>{
     if (!env.OFFICE_DEMO_OPENAI_API_KEY || !env.DEMO_AI_QUOTA) throw new HttpError(401,'demo_ai_unconfigured');
-    return createDemoAiCredential(env.OFFICE_DEMO_OPENAI_API_KEY,demoQuota(env));
+    return createDemoAiCredential(env.OFFICE_DEMO_OPENAI_API_KEY,demoQuota(env),{visitor:visitorMode(request)});
   },{cloud:true});
 }
 
 export async function cloudOfficeRequest(request,env){
   const url=new URL(request.url);
   if(!env.OFFICE_WORKSPACES)throw new HttpError(503,'workspace_unavailable');
-  const visitor=request.headers.get('X-IntentSpace-Mode')==='visitor';
+  const visitor=visitorMode(request);
   const cookieName=visitor?'__Host-intentspace-visitor':workspaceCookie;
   const cookies=request.headers.get('Cookie')??'';
   const matches=cookies.split(';').map(s=>s.trim()).filter(s=>s.startsWith(cookieName+'='));
@@ -80,7 +82,7 @@ export async function handleCloudRequest(request, env, data) {
     const url = new URL(request.url);
     try {
       if (url.pathname.startsWith('/api/')) assertSameOrigin(request);
-      if (url.pathname==='/api/office/config'&&request.method==='GET') return json(await cloudAiConfig(env));
+      if (url.pathname==='/api/office/config'&&request.method==='GET') return json(await cloudAiConfig(env,request));
       if (url.pathname==='/oauth/google/callback'){
         if(request.method!=='GET')throw new HttpError(405,'method');
         try{
@@ -91,7 +93,7 @@ export async function handleCloudRequest(request, env, data) {
       }
       if (url.pathname.startsWith('/api/office/')) return await cloudOfficeRequest(request,env);
       if (request.method === 'GET' && url.pathname === '/api/review-demo') return await handleReviewDemo(request);
-      if (request.method === 'GET' && url.pathname === '/api/config') return json({ ai_enabled: true, data_mode: 'synthetic', deployment: 'cloud', endpoint: 'https://api.openai.com/v1/responses',...await cloudAiConfig(env) });
+      if (request.method === 'GET' && url.pathname === '/api/config') return json({ ai_enabled: true, data_mode: 'synthetic', deployment: 'cloud', endpoint: 'https://api.openai.com/v1/responses',...await cloudAiConfig(env,request) });
       if (request.method === 'GET' && url.pathname === '/api/tools') return await withMcpClient(data, async client => json(await client.listTools()));
       if (request.method === 'POST' && url.pathname === '/api/call') {
         const input = await readJson(request, 10000);

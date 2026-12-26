@@ -8,7 +8,8 @@ const ENDPOINT = 'https://api.openai.com/v1/responses';
 const MAX_ROUNDS = 6;
 const MAX_TOOL_CALLS = 12;
 const demoCredentials = new WeakMap();
-const DEMO_DAILY_LIMIT = 800_000;
+const NORMAL_DAILY_LIMIT = 3_000_000;
+const VISITOR_DAILY_LIMIT = 6_000_000;
 // Display only. OpenAI usage from other projects is outside this ledger.
 const DEMO_FREE_GROUP_LIMIT = 10_000_000;
 const DEMO_INPUT_OVERHEAD = 4096;
@@ -44,19 +45,25 @@ export async function withDemoApiKey(request, loadCredential, {cloud = false} = 
   return request;
 }
 
-export function demoAiStatus(charged = 0, limit = DEMO_DAILY_LIMIT) {
+// Keep the old shared day row for visitors, including any outstanding reservations.
+// The normal mode starts with its entire allowance on the day of the split.
+export function demoQuotaDay(now = new Date(), visitor = false) {
+  return (visitor ? '' : 'normal:') + now.toISOString().slice(0,10);
+}
+const quotaLimit = day => day.startsWith('normal:') ? NORMAL_DAILY_LIMIT : VISITOR_DAILY_LIMIT;
+
+export function demoAiStatus(charged = 0, day = demoQuotaDay(), limit = quotaLimit(day)) {
   const remaining = Math.max(0,limit-charged);
-  return {model:DEMO_AI_MODEL,limit_tokens:limit,free_group_tokens:DEMO_FREE_GROUP_LIMIT,
+  return {model:DEMO_AI_MODEL,mode:day.startsWith('normal:')?'normal':'visitor',limit_tokens:limit,free_group_tokens:DEMO_FREE_GROUP_LIMIT,
     remaining_tokens:remaining,available:remaining > DEMO_INPUT_OVERHEAD};
 }
 
-export const demoQuotaDay = (now = new Date()) => now.toISOString().slice(0,10);
-
-export function createDemoAiLedger(query, limit = DEMO_DAILY_LIMIT) {
+export function createDemoAiLedger(query, limitOverride) {
   query('CREATE TABLE IF NOT EXISTS demo_ai_quota (day TEXT PRIMARY KEY, charged INTEGER NOT NULL)');
   return {
     used(day) {return query('SELECT charged FROM demo_ai_quota WHERE day = ?',day)?.charged ?? 0;},
     reserve(day, held) {
+      const limit = limitOverride ?? quotaLimit(day);
       if (!Number.isSafeInteger(held) || held <= 0 || held > limit) return false;
       return !!query(`INSERT INTO demo_ai_quota (day, charged) VALUES (?, ?)
         ON CONFLICT(day) DO UPDATE SET charged = charged + excluded.charged
@@ -66,13 +73,13 @@ export function createDemoAiLedger(query, limit = DEMO_DAILY_LIMIT) {
   };
 }
 
-export function createDemoAiCredential(secret, ledger, {now = () => new Date()} = {}) {
+export function createDemoAiCredential(secret, ledger, {now = () => new Date(), visitor = false} = {}) {
   let tokensUsed;
   return {secret,get tokensUsed(){return tokensUsed;},async request(body, signal, fetchImpl) {
     const payload = {...body,model:DEMO_AI_MODEL,service_tier:'default'};
     // UTF-8 bytes of the full request plus allowance for provider framing and the output cap.
     const held = new TextEncoder().encode(JSON.stringify(payload)).byteLength + DEMO_INPUT_OVERHEAD + payload.max_output_tokens;
-    const day = demoQuotaDay(now());
+    const day = demoQuotaDay(now(),visitor);
     signal?.throwIfAborted();
     if (!await ledger.reserve(day,held)) throw new HttpError(429,'demo_ai_quota_exhausted');
     // An aborted or failed call may have reached OpenAI. Keep its allowance if usage is unknown.
@@ -88,10 +95,15 @@ export function createDemoAiCredential(secret, ledger, {now = () => new Date()} 
 
 export function demoAiTokensUsed(request) { return demoCredentials.get(request)?.tokensUsed; }
 
-export function createDemoAi(db, {now = () => new Date(), limit = DEMO_DAILY_LIMIT} = {}) {
+export function createDemoAi(db, {now = () => new Date(), limit} = {}) {
   const ledger = createDemoAiLedger((sql,...bindings) => db.prepare(sql).get(...bindings),limit);
-  return {status:() => demoAiStatus(ledger.used(demoQuotaDay(now())),limit),
-    credential:secret => createDemoAiCredential(secret,ledger,{now})};
+  return {
+    status(visitor=false) {
+      const day=demoQuotaDay(now(),visitor);
+      return demoAiStatus(ledger.used(day),day,limit);
+    },
+    credential:(secret,visitor=false) => createDemoAiCredential(secret,ledger,{now,visitor}),
+  };
 }
 
 export function validateChat(input) {

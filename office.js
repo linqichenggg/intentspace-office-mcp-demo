@@ -300,7 +300,8 @@ function renderDemoAi(){
   if(!demoAi)return;
   const number=value=>value.toLocaleString(locale);
   const summary=t('demoAiQuota').replace('{model}',demoAi.model).replace('{free}',number(demoAi.free_group_tokens))
-    .replace('{cap}',number(demoAi.limit_tokens)).replace('{left}',number(demoAi.remaining_tokens));
+    .replace('{mode}',t(demoAi.mode==='visitor'?'demoVisitorBudget':'demoNormalBudget'))
+      .replace('{cap}',number(demoAi.limit_tokens)).replace('{left}',number(demoAi.remaining_tokens));
   $('demoAiQuota').textContent=summary+(!demoAi.configured?' '+t('demo_ai_unconfigured'):!demoAi.available?' '+t('demo_ai_quota_exhausted'):'');
 }
 function renderKeyConfigBadge() {
