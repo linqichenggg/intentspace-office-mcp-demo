@@ -648,7 +648,8 @@ async function sync() {
     tell('state_changed',true);
   }
   const deploymentChanged=workspace?.deployment!==result.deployment||workspace?.admin_features?.sample_reports!==result.admin_features?.sample_reports;
-  const reset=restarted||(result.reset_generation??0)>(workspace?.reset_generation??0);
+  // The initial cloud snapshot can already have a positive reset generation.
+  const reset=restarted||(workspace && (result.reset_generation??0)>(workspace.reset_generation??0));
   const purgedChanged=workspace&&(result.purged_ids??[]).some(id=>!(workspace.purged_ids??[]).includes(id));
   if(!admin&&(purgedChanged||reset||rewound))rememberPlan(null);
   if(purgedChanged||reset){

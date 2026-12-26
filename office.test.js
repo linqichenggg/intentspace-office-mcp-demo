@@ -791,7 +791,7 @@ const today='2026-10-20';
 const need={date:'2026-10-21',time:'10:00',duration:60,people:4,kind:'meeting',features:['monitor']};
 
 // Minimal DOM adapter for the actual employee event handlers. Visual QA uses a real browser.
-async function employeeUi({dayParser,answerer,calendarAgent,calendarFault,proactiveGoogle,initialUrl,equipmentData,equipmentAgent,equipmentFault,localConfig,localDefaultKey,loadDemoCredential,autoKey=true,improvementAgent=mockImprovementAgent,transportFault,role='employee',now=()=>new Date(today+'T01:00:00Z'),initialReservations=[],includeLegacyPresets=true}={}){
+async function employeeUi({sharedWorkspace,historyState,dayParser,answerer,calendarAgent,calendarFault,proactiveGoogle,initialUrl,equipmentData,equipmentAgent,equipmentFault,localConfig,localDefaultKey,loadDemoCredential,autoKey=true,improvementAgent=mockImprovementAgent,transportFault,role='employee',now=()=>new Date(today+'T01:00:00Z'),initialReservations=[],includeLegacyPresets=true}={}){
   const elements=new Map();
   class Element {
     constructor(id=''){this.id=id;this.dataset={};this.disabled=false;this.value='';this.checked=false;this.options=[];this.clientHeight=400;this.textContent='';this.events={};this.attributes={};this.open=false;
@@ -834,7 +834,7 @@ async function employeeUi({dayParser,answerer,calendarAgent,calendarFault,proact
   const uiWindow={events:{},addEventListener(type,callback){(this.events[type]??=[]).push(callback);}};
   const get=id=>elements.get(id),document={title:'',getElementById:get,querySelector:()=>new Element(),
     querySelectorAll:selector=>selector==='[data-area]'?areaButtons:selector==='[data-admin]'?adminButtons:selector.includes('#intentForm button')?[get('parseButton')]:[],documentElement:{}};
-  const handle=createOfficeService({now,dayParser:dayParser??mockDayParser,answerer,calendarAgent,proactiveGoogle,improvementAgent,equipmentData,equipmentAgent,initialReservations,includeLegacyPresets});
+  const handle=createOfficeService({workspace:sharedWorkspace,now,dayParser:dayParser??mockDayParser,answerer,calendarAgent,proactiveGoogle,improvementAgent,equipmentData,equipmentAgent,initialReservations,includeLegacyPresets});
   let nextWorkspace=null;
   async function request(path,options={}){
     options.signal?.throwIfAborted();
@@ -849,7 +849,7 @@ async function employeeUi({dayParser,answerer,calendarAgent,calendarFault,proact
   const source=readFileSync(new URL('./office.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'');
   const run=new (Object.getPrototypeOf(async function(){}).constructor)('ApiSession','ReviewComparison','translator','errorKey','applyLanguage','document','window','fetch','location','history','innerWidth','innerHeight','matchMedia','setInterval','clearInterval','layoutAreas','layoutPosition','renderOfficeLayout','createCalendarUI','createEquipmentFeedbackUI','renderSuggestionBoard','suggestionText','createInsightsUI','createReplayUI','MarkdownIt',source+'\nreturn {sync,showBooking,isWorking:()=>working};');
   const location = new URL(initialUrl??(role==='admin'?'/admin?lang=en':'/office.html?lang=en'),'http://demo.test');
-  const history = { pushState(_state,_title,url){location.href=url;}, replaceState(_state,_title,url){location.href=url;} };
+  const history = {state:historyState,pushState(state,_title,url){this.state=state;location.href=url;},replaceState(state,_title,url){this.state=state;location.href=url;}};
   const controller=await run(ApiSession,ReviewComparison,translator,errorKey,value=>{document.documentElement.lang=value;},document,uiWindow,request,
     location,history,1280,720,()=>({matches:true}),()=>1,()=>{},layoutAreas,layoutPosition,renderOfficeLayout,createCalendarUI,createEquipmentFeedbackUI,renderSuggestionBoard,suggestionText,createInsightsUI,createReplayUI,MarkdownIt);
   async function fire(element,type,event={}){
@@ -857,7 +857,7 @@ async function employeeUi({dayParser,answerer,calendarAgent,calendarFault,proact
     for(let i=0;controller.isWorking();i++){if(i>1000)throw new Error('UI remained busy');await new Promise(resolve=>setImmediate(resolve));}
   }
   if(!dayParser&&autoKey){get('key').value='test_key_not_real_1234567890';get('model').value='gpt-4.1-mini';await fire(get('keyForm'),'submit');}
-  return {get,controller,request,location,adminButtons,queueSnapshot:value=>{nextWorkspace=value;},
+  return {get,controller,request,location,history,adminButtons,queueSnapshot:value=>{nextWorkspace=value;},
     submitForm:async id=>fire(get(id),'submit'),
     restoreRoute:async url=>{location.href=new URL(url,location);await fire(uiWindow,'popstate');},
     ask:async question=>{get('adminQuestion').value=question;await fire(get('adminAskForm'),'submit');},
@@ -3969,4 +3969,29 @@ test('普通模式恢复未预约的部分，不再调用 GPT 或重复已确认
   assert.deepEqual(state.resume.proposals.map(p=>p.id),[b.id]);
   assert.equal(calls,1);
   assert.equal((await request('workspace')).resume,undefined);
+});
+
+test('普通模式首次加载允许已有重置记录，刷新恢复提案，实际重置才清除',async()=>{
+  const now=()=>new Date(today+'T00:00:00Z');
+  const sharedWorkspace=createMeetingState({rooms:officeRooms,now});
+  sharedWorkspace.reset();
+  let calls=0;
+  const options={sharedWorkspace,now,dayParser:async()=>{
+    calls++;
+    return {activities:[{type:'meeting',title:'Private test title',date:today,time:'14:00',window_start:null,window_end:null,
+      duration:30,people:3,features:['monitor'],participants:[],existing_id:null,unclear:[]}],questions:[]};
+  }};
+  const first=await employeeUi(options);
+  await first.configureGpt();
+  await first.submit('Three people at 14:00 for thirty minutes, monitor.');
+  const historyState=first.history.state;
+  assert.deepEqual(Object.keys(historyState),['intentspace.manual-plan.normal']);
+  assert.match(historyState['intentspace.manual-plan.normal'],/^[a-f0-9-]{36}$/);
+  const second=await employeeUi({...options,historyState});
+  assert.match(second.get('agendaContent').innerHTML,/Private test title/);
+  assert.equal(calls,1);
+  sharedWorkspace.reset();
+  await second.controller.sync();
+  assert.doesNotMatch(second.get('agendaContent').innerHTML,/Private test title/);
+  assert.equal(second.history.state['intentspace.manual-plan.normal'],null);
 });
