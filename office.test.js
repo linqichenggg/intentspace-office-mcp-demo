@@ -2422,7 +2422,7 @@ test('デモAI枠：同時呼び出しを抑止し、応答の使用量で精算
   const mock=async(_url,outbound)=>{
     requests++;
     assert.equal(outbound.headers.Authorization,'Bearer '+key);
-    assert.equal(JSON.parse(outbound.body).model,'gpt-5.4-2026-03-05');
+    assert.equal(JSON.parse(outbound.body).model,'gpt-5.6-luna');
     await waiting;
     return Response.json({usage:{total_tokens:1000}});
   };
@@ -2471,7 +2471,7 @@ test('デモAI画面：Key不要で選べて社員・管理者で共有し、残
   assert.equal(ui.get('useDemoAi').disabled,true);
   await ui.tab('clearKey');
   assert.equal(ui.get('useDemoAi').disabled,false);
-  assert.match(ui.get('demoAiQuota').textContent,/1,000,000 tokens\/day/);
+  assert.match(ui.get('demoAiQuota').textContent,/10,000,000 tokens\/day/);
   await ui.tab('useDemoAi');assert.equal(requests,0);
   assert.equal(ui.get('keyBadge').textContent,'Using Demo AI');assert.equal(ui.get('key').value,'');
   await ui.tab('adminLink');assert.equal(ui.get('keyBadge').textContent,'Using Demo AI');

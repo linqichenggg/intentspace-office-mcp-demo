@@ -498,7 +498,7 @@ test('API 設定：ホームと手動画面で引き継ぎ、再読み込みと�
   assert.equal(tab.name,'');
 });
 test('本地Key配置：空值不自动启用，Key和模型格式错误不回显内容',()=>{
-  assert.deepEqual(parseLocalApiConfig({}),{key:'',model:'gpt-5.4'});
+  assert.deepEqual(parseLocalApiConfig({}),{key:'',model:'gpt-5.6-luna'});
   assert.equal(parseLocalApiConfig({OPENAI_API_KEY:' '+fakeKey+' ',OPENAI_MODEL:'gpt-4.1'}).key,fakeKey);
   for(const values of [{OPENAI_API_KEY:'bad key private value'},{OPENAI_MODEL:'private invalid model'}])
     assert.throws(()=>parseLocalApiConfig(values),error=>error.message==='local_config_invalid'&&!error.message.includes('private'));
@@ -1563,7 +1563,7 @@ test('公開デモAI：ホストとワークスペースをまたいで一つの
           await requestModel(key,{input:input.message,model:input.model,max_output_tokens:1200},undefined,async(_url,outbound)=>{
             providerCalls++;
             assert.equal(outbound.headers.Authorization,'Bearer '+fakeKey);
-            assert.equal(JSON.parse(outbound.body).model,'gpt-5.4-2026-03-05');
+            assert.equal(JSON.parse(outbound.body).model,'gpt-5.6-luna');
             return Response.json({usage:{total_tokens:123}});
           });
           return fixturePlan(input.message);
@@ -1585,7 +1585,8 @@ test('公開デモAI：ホストとワークスペースをまたいで一つの
   const cookieA=first.headers.get('Set-Cookie').split(';')[0],cookieB=second.headers.get('Set-Cookie').split(';')[0];
   assert.notEqual(cookieA,cookieB);
   const initialQuota=(await config(b)).demo_ai;
-  assert.equal(initialQuota.free_group_tokens,1_000_000);
+  assert.equal(initialQuota.model,'gpt-5.6-luna');
+  assert.equal(initialQuota.free_group_tokens,10_000_000);
   assert.equal(initialQuota.limit_tokens,800_000);
   assert.equal(initialQuota.remaining_tokens,800_000);
   const body={...cloudPlan,mode:'gpt',model:'gpt-4.1-mini'};

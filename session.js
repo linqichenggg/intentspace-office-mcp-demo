@@ -1,5 +1,5 @@
-export const DEFAULT_MODEL = 'gpt-5.4';
-export const DEMO_AI_MODEL = 'gpt-5.4-2026-03-05';
+export const DEFAULT_MODEL = 'gpt-5.6-luna';
+export const DEMO_AI_MODEL = DEFAULT_MODEL;
 const handoffPrefix = 'intentspace.api-handoff:';
 const workspacePages = new Set(['/','/home.html','/office.html','/admin','/arrival-replay']);
 

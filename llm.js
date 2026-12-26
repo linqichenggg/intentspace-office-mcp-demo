@@ -10,7 +10,7 @@ const MAX_TOOL_CALLS = 12;
 const demoCredentials = new WeakMap();
 const DEMO_DAILY_LIMIT = 800_000;
 // Display only. OpenAI usage from other projects is outside this ledger.
-const DEMO_FREE_GROUP_LIMIT = 1_000_000;
+const DEMO_FREE_GROUP_LIMIT = 10_000_000;
 const DEMO_INPUT_OVERHEAD = 4096;
 
 // Local Node entry point only. Never add this configuration to Worker bindings.
@@ -420,7 +420,7 @@ export async function answerQuestion(client, apiKey, input, options = {}) {
   const usage = { input_tokens: 0, output_tokens: 0 };
   for (let round = 0; round < MAX_ROUNDS; round++) {
     signal?.throwIfAborted();
-    const response = await requestModel(apiKey, { model, instructions, input: messages, tools, tool_choice: 'auto', parallel_tool_calls: false, max_output_tokens: 1600, store: false }, signal, fetchImpl);
+    const response = await requestModel(apiKey, { model, instructions, input: messages, tools, tool_choice: 'auto', parallel_tool_calls: false, max_output_tokens: model==='gpt-5.6-luna'?4000:1600, store: false }, signal, fetchImpl);
     if (!Array.isArray(response.output)) throw new HttpError(502, 'モデルの応答形式が無効です');
     const output = redact(response.output, apiKey);
     usage.input_tokens += Number(response.usage?.input_tokens) || 0;
