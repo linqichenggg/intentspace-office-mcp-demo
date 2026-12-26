@@ -98,7 +98,7 @@ function renderCalendarInput(){
   $('calendarTrace').hidden=!calendarReviewReport||!selected||stale;
   $('parseButton').disabled=working||(selected&&(!calendarExport||stale||!calendarExport.events.length));
 }
-function clearSuggestions(){plan=null;agendaTab='proposals';agendaIndex=0;renderAgenda();renderMap();}
+function clearSuggestions(){rememberPlan(null);plan=null;agendaTab='proposals';agendaIndex=0;renderAgenda();renderMap();}
 async function exportCalendar(){
   await sync();
   const result=await api('calendar/export',{body:{start_date:$('calendarExportStart').value,end_date:$('calendarExportEnd').value,
@@ -137,7 +137,7 @@ async function reviewExport(){
     throw error;
   }
   if(!result?.plan_id||result.progress.remaining)throw new Error('calendar_incomplete');
-  plan=result;pane='agenda';calendarReviewReport={...result,trace,newCount};
+  rememberPlan(null);plan=result;pane='agenda';calendarReviewReport={...result,trace,newCount};
   tell(newCount?'calendarDone':'calendarReviewReused');renderAgenda();renderMap();renderMobile();renderCalendarInput();
   $('calendarImportStatus').textContent=t('calendarReviewCounts').replace('{new}',newCount).replace('{reused}',result.progress.total-newCount);
   if(result.cancelled_events?.some(e=>e.booking_ids.length))showDetail(t('calendarCancelledReview'),result.cancelled_events.filter(e=>e.booking_ids.length).map(e=>e.date+' '+e.title).join('\n')+'\n\n'+t('calendarBookingWarning'));
@@ -206,11 +206,24 @@ function textPages(text, availableHeight = innerHeight - 190) {
   if(chunk||!pages.length)pages.push(chunk);
   return pages;
 }
+function bookingDetails(m,title=m.title){
+  return [title,m.name+' · '+t(m.deleted?'deleted':meetingState(m)),m.date+' '+m.time+'–'+m.end_time,
+    m.people!=null&&t('people')+': '+m.people,m.booked_by&&t('bookedBy')+': '+m.booked_by,
+    m.request?.features?.length&&t('features')+': '+m.request.features.map(f=>t(f)).join(', '),
+    m.missed&&t('unstartedHistory'),t('bookingIdentity')+': '+m.id].filter(Boolean).join('\n');
+}
+function proposalDetails(p){
+  const a=p.activity,r=p.request??a;
+  return [a.title,t(p.status),[r.date,r.time?(r.time+(r.duration?'–'+endOf(r):'')):[a.window_start,a.window_end].filter(Boolean).join('–')].filter(Boolean).join(' '),
+    a.people!=null&&t('people')+': '+a.people,a.features?.length&&t('features')+': '+a.features.map(f=>t(f)).join(', '),
+    ...new Set([...(p.issues??[]).map(localisedIssue),...(plan.questions??[])]),
+    p.existing?.name,...(p.candidates??[]).map(c=>[c.name,c.capacity&&t('suggestionCapacity')+': '+c.capacity].filter(Boolean).join(' · '))].filter(Boolean).join('\n');
+}
 function renderDetail() {
   if (detail.bookingId) {
     const record=employeeRecords().find(r=>r.id===detail.bookingId);
     if (!record || admin) { $('detailDialog').close(); return; }
-    detail.text=JSON.stringify({...record,title:bookingTitle(record)},null,2);
+    detail.text=bookingDetails(record,bookingTitle(record));
   }
   if(detail.improvement){
     const content=improvementDetailContent(detail.improvement);
@@ -221,7 +234,7 @@ function renderDetail() {
     Object.assign(detail,content,{locale});
     if(content.stale)detail.title=t('improvementPrevious')+' / '+content.title;
   }
-  const continuous=detail.improvement?.kind==='evidence'||detail.equipment;
+  const continuous=Boolean(detail.improvement)||detail.equipment;
   const pages=continuous?[detail.text]:textPages(detail.text);detail.page=Math.min(detail.page,pages.length-1);
   $('detailTitle').textContent=detail.title;$('detailText').textContent=pages[detail.page];
   $('detailPage').textContent=(detail.page+1)+' / '+pages.length;
@@ -605,8 +618,20 @@ function renderMap() {
   $('mapStatus').textContent=active?active.name+' / '+t('in_progress')+(room?.area?'':' / '+t('unplacedActive')):t('ready');
 }
 
+// Store an opaque pointer only. The workspace enforces ownership and the 30-minute expiry.
+const planKey='intentspace.manual-plan.'+(visitor?'visitor':'normal');
+function rememberPlan(id){
+  try{history.replaceState({...history.state,[planKey]:id},'',location.href);}catch{/* Keep working even if history writes are blocked. */}
+}
 async function sync() {
-  const result=await api('workspace');if(disposed)return;
+  let id;
+  if(!admin&&!workspace)id=history.state?.[planKey];
+  const {resume,...result}=await api('workspace',{headers:/^[a-f0-9-]{36}$/.test(id)?{'X-Office-Plan':id}:{}});
+  if(disposed)return;
+  if(id&&!workspace&&!plan){
+    if(resume?.plan_id===id){plan=resume;agendaTab='proposals';agendaIndex=0;pane='agenda';}
+    else rememberPlan(null);
+  }
   if(workspace&&result.instance_id===workspace.instance_id&&result.revision<workspace.revision)return;
   const restarted=workspace&&result.instance_id!==workspace.instance_id;
   if(result.employee_today_only&&workspace?.today&&workspace.today!==result.today){
@@ -625,6 +650,7 @@ async function sync() {
   const deploymentChanged=workspace?.deployment!==result.deployment||workspace?.admin_features?.sample_reports!==result.admin_features?.sample_reports;
   const reset=restarted||(result.reset_generation??0)>(workspace?.reset_generation??0);
   const purgedChanged=workspace&&(result.purged_ids??[]).some(id=>!(workspace.purged_ids??[]).includes(id));
+  if(!admin&&(purgedChanged||reset||rewound))rememberPlan(null);
   if(purgedChanged||reset){
     $('callsDialog').close();$('callsContent').textContent='';
     roomFocus=null;
@@ -709,25 +735,25 @@ function editorMode(){
 async function replan(proposal, extra={}){
   const result=await api('replan',{body:{plan_id:plan.plan_id,proposal_id:proposal.id,locale,...extra}});
   if(disposed)return;
-  plan=result;agendaIndex=Math.min(agendaIndex,plan.proposals.length-1);tell('analysisDone');renderAgenda();renderMap();
+  rememberPlan(result.plan_id);plan=result;agendaIndex=Math.min(agendaIndex,plan.proposals.length-1);tell('analysisDone');renderAgenda();renderMap();
 }
 async function rebook(id){
   if(employeeRecords().some(r=>r.id===id&&r.calendar_event_id))return calendarUI.open();
   const result=await api('rebook',{body:{meeting_id:id,locale}});
   if(disposed)return;
-  await sync();plan=result;agendaTab='proposals';agendaIndex=0;pane='agenda';
+  await sync();rememberPlan(result.plan_id);plan=result;agendaTab='proposals';agendaIndex=0;pane='agenda';
   tell('rebookReady');renderAgenda();renderMap();renderMobile();
 }
 function analysePlan(message,preset){
   return perform(async()=>{
     generation++;const current=generation;operation?.abort();operation=new AbortController();tell('analysing');
-    plan=null;agendaTab='proposals';agendaIndex=0;renderAgenda();renderMap();
+    rememberPlan(null);plan=null;agendaTab='proposals';agendaIndex=0;renderAgenda();renderMap();
     if(!preset&&!apiSession.configured){$('settingsDialog').showModal();throw new Error('keyRequired');}
     const auth=preset?null:apiSession.begin(message);
     const body=preset?{...preset,mode:'preset',locale}:{message,mode:'gpt',locale,model:apiSession.model};
     const result=await api('day-plan',{body,headers:auth?.headers,signal:auth?AbortSignal.any([operation.signal,auth.signal]):operation.signal});
     if(current!==generation||disposed)return;
-    plan=result;agendaTab='proposals';agendaIndex=Math.max(0,result.proposals.findIndex(p=>['meeting','desk'].includes(p.activity.type)));pane='agenda';
+    rememberPlan(result.plan_id);plan=result;agendaTab='proposals';agendaIndex=Math.max(0,result.proposals.findIndex(p=>['meeting','desk'].includes(p.activity.type)));pane='agenda';
     tell('analysisDone');renderAgenda();renderMap();renderMobile();
     if(result.questions.length){
       // Model follow-up text is not a missing field. Booking confirmation already
@@ -875,8 +901,8 @@ $('agendaContent').addEventListener('click',event=>{
   if(button.hasAttribute('data-attendance'))return openAttendance(proposal);
   if(button.dataset.attendanceRecord)return openAttendance(null,workspace.meetings.find(m=>m.id===button.dataset.attendanceRecord));
   if(button.dataset.details){
-    if(button.dataset.details!=='booking')return showDetail(t('details'),{questions:plan.questions,...proposal});
-    showDetail(t('details'),{...meeting,title:bookingTitle(meeting)});
+    if(button.dataset.details!=='booking')return showDetail(t('details'),proposalDetails(proposal));
+    showDetail(t('details'),bookingDetails(meeting,bookingTitle(meeting)));
     detail.bookingId=meeting.id;
     return;
   }
@@ -950,7 +976,7 @@ $('agendaContent').addEventListener('change',event=>{
 document.querySelectorAll('[data-pane]').forEach(el=>el.addEventListener('click',()=>{pane=el.dataset.pane;renderMobile();renderMap();}));
 $('language').addEventListener('change',()=>{
   locale=$('language').value;
-  const url=new URL(location.href);url.searchParams.set('lang',locale);history.replaceState(null,'',url);
+  const url=new URL(location.href);url.searchParams.set('lang',locale);history.replaceState(history.state,'',url);
   setupLanguage();
 });
 async function applyOfficeRoute(url) {
@@ -977,7 +1003,7 @@ for (const [link, path] of [[$('employeeLink'), '/office.html'], [$('adminLink')
     event.preventDefault();
     if (admin === (path === '/admin')) return;
     const url = new URL(path + '?lang=' + locale + suffix, location.href);
-    history.pushState(null, '', url);
+    history.pushState(history.state, '', url);
     return applyOfficeRoute(url);
   });
 }
@@ -1204,6 +1230,21 @@ for(const id of ['adminEditDialog','adminDeleteDialog','editDialog','attendanceD
   $(id).addEventListener('cancel',event=>{if(working)event.preventDefault();});
   $(id).querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',event=>{if(working){event.stopImmediatePropagation();}} ,{capture:true}));
 }
+function summaryDetails(x){
+  const other=x.total-x.used-(x.unused_not_precancelled??0);
+  return [x.name,t('total')+': '+x.total,t('used')+': '+x.used,t('unused')+': '+(x.unused_not_precancelled??0),
+    t('pendingCount')+': '+other,
+    x.unknown_use!=null&&'  · '+t('spacePending')+': '+x.unknown_use,
+    x.reservation_counts&&'  · '+t('spaceCancelled')+': '+x.reservation_counts.cancelled,
+    t('spaceIdentity')+': '+x.space_id].filter(Boolean).join('\n');
+}
+function spaceDetails(x){
+  const room=workspace.rooms?.find(r=>r.id===x.space_id);
+  return [x.space_name??x.name,t('spaceKind')+': '+(room?t(room.kind==='meeting'?'roomMeeting':room.kind):x.type),
+    t('suggestionCapacity')+': '+(x.capacity_reported??t('unknown')),
+    room?.features?.length&&t('features')+': '+room.features.map(f=>t(f)).join(', '),
+    t(x.observed_in_reservations?'spaceSeen':'spaceUnseen'),t('spaceIdentity')+': '+x.space_id].filter(Boolean).join('\n');
+}
 function historyTable(){
   const r=adminData?.result;if(!r)return {headers:[],rows:[]};
   if(adminTab==='comfort'){
@@ -1211,8 +1252,8 @@ function historyTable(){
     return {headers:[t('room'),t('questionGroup'),t('comfortResponses'),t('comfortScore'),t('details')],rows:r.items.flatMap(x=>x.surveys.map(s=>({cells:[x.location,s.question_group,s.responses,s.mean_score],detail:t('comfortSource')+'\n'+x.location+' / '+s.question_group+'\n'+periodLabel(s.period)+'\n'+t('comfortDetails')+(s.responses<3?'\n'+t('comfortInsufficient'):'')
       +(r.source==='synthetic'?(x.sample_comments??[]).map(c=>'\n\n'+c.date+' · '+c.score+'/10\n'+c.comment).join(''):'')})))};
   }
-  if(adminTab==='summary')return {headers:[t('room'),t('total'),t('used'),t('unused'),t('pendingCount'),t('details')],rows:r.items.map(x=>({cells:[x.name,x.total,x.used,x.unused_not_precancelled??0,x.total-x.used-(x.unused_not_precancelled??0)],detail:x}))};
-  if(adminTab==='spaces')return {headers:[t('room'),t('people'),t('state'),t('details')],rows:r.items.map(x=>({cells:[x.space_name??x.name,x.capacity_reported??t('unknown'),x.type],detail:x}))};
+  if(adminTab==='summary')return {headers:[t('room'),t('total'),t('used'),t('unused'),t('pendingCount'),t('details')],rows:r.items.map(x=>({cells:[x.name,x.total,x.used,x.unused_not_precancelled??0,x.total-x.used-(x.unused_not_precancelled??0)],detail:summaryDetails(x)}))};
+  if(adminTab==='spaces')return {headers:[t('room'),t('people'),t('state'),t('details')],rows:r.items.map(x=>({cells:[x.space_name??x.name,x.capacity_reported??t('unknown'),x.type],detail:spaceDetails(x)}))};
   return {headers:[t('room'),t('eligible'),t('unused'),t('state'),t('details')],rows:r.items.map(x=>({cells:[x.name,x.eligible_reservations,x.unused_count,t(x.status==='review'?'reviewLabel':x.status)],detail:reviewDetails(x)}))};
 }
 function reviewDetails(x){
@@ -1313,7 +1354,7 @@ function improvementDetailContent({kind,id}){
   const ai=improvementLocale===locale?improvementDraft?.items.find(item=>item.finding_id===id):null;
   return {title:t('suggestionDetails')+' / '+card.name,stale,text:prefix
     +suggestionText({kind:'allocation',finding:card,recommendation:improvementDraft?.recommendations?.[card.finding_id]},t)+'\n\n'
-    +(ai?t('improvementAiLabel')+' / '+improvementDraft.model+'\n'+ai.note+'\n'+t('agentVerified')+': '+ai.evidence_ids.join(', '):t(improvementLocale!==locale?'improvementAiLanguage':'improvementAiHint'))+'\n\n'+t('improvementRule')+'\n\n'+t('improvementLimits')};
+    +(ai?t('improvementAiLabel')+' / '+improvementDraft.model+'\n'+t('agentVerified')+': '+ai.evidence_ids.join(', '):t(improvementLocale!==locale?'improvementAiLanguage':'improvementAiHint'))+'\n\n'+t('improvementRule')};
 }
 function showImprovementEvidence(id){if(improvementReport?.items.some(item=>item.finding_id===id))showDetail('','',{kind:'evidence',id});}
 function showImprovementAction(id){if(improvementReport?.items.some(item=>item.finding_id===id))showDetail('','',{kind:'action',id});}
@@ -1511,12 +1552,7 @@ $('adminResults').addEventListener('click',event=>{
   const item=rows[adminPage*rowsPerPage()+Number(button.dataset.row)];
   if(!item)return;
   if(button.dataset.adminAction){if(working)return;return button.dataset.adminAction==='edit'?openAdminEditor(item.detail):openAdminDelete(item.detail,button.dataset.adminAction);}
-  if(adminTab==='live'&&item.detail.missed){
-    const m=item.detail;
-    showDetail(t('details'),[m.name+' · '+t('unused'),m.date+' '+m.time+'–'+m.end_time,m.title,m.booked_by,t('unstartedHistory'),m.id].join('\n'));
-    return;
-  }
-  showDetail(t('details'),item.detail);
+  showDetail(t('details'),adminTab==='live'?bookingDetails(item.detail):item.detail);
 });
 $('adminTrace').addEventListener('click',()=>{
   if(equipmentUI?.isActive()){equipmentUI.trace();return;}
@@ -1584,7 +1620,7 @@ try{
       workbench.inert=false;
       workbench.removeAttribute('aria-busy');
       if(visitor)$('visitorReset').disabled=!workspace;
-      if(workspace&&!notice.error)tell(admin?'adminReady':'ready');
+      if(workspace&&!notice.error)tell(admin?'adminReady':plan?'planRestored':'ready');
     }
   }
   const calendarQuery=new URLSearchParams(location.search);

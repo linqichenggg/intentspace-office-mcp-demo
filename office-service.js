@@ -202,8 +202,27 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
       catch(error){if(error.name==='TimeoutError')throw new HttpError(504,'agent_timeout');throw error;}
     }
     if(path==='/api/office/comfort'&&request.method==='GET')return json(comfortSummary??{source:'unavailable',items:[],mapped_to_demo_seats:false});
-    if(path==='/api/office/workspace'&&request.method==='GET')return json({...workspace.snapshot(),today,admin_features:adminFeatures,
-      google_calendar_connected:proactiveGoogle?.status().connected===true,employee_today_only:todayOnly});
+    if(path==='/api/office/workspace'&&request.method==='GET'){
+      const snapshot=workspace.snapshot();
+      // Only the employee tab that created the plan asks to resume it. Never
+      // expose calendar plans or restore a booking that has since been cancelled.
+      const id=request.headers.get('X-Office-Plan');
+      let resume;
+      if(id&&/^[a-f0-9-]{36}$/.test(id)){
+        try{
+          const saved=workspace.getPlan(id);
+          if(saved.manual_day===today&&!saved.calendar_origin&&!saved.arrival_origin){
+            const linked=new Set(snapshot.reservations.filter(r=>r.plan_id===id).map(r=>r.proposal_id));
+            const pending=saved.proposals.filter(p=>!linked.has(p.id)&&!p.existing&&
+              ['proposed','needs_input','no_slot'].includes(p.status)&&
+              (!p.request||p.request.date+' '+p.request.time>=snapshot.clock.date+' '+snapshot.clock.time));
+            if(pending.length)resume={plan_id:id,proposals:pending,questions:saved.questions};
+          }
+        }catch(error){if(error.message!=='plan_expired')throw error;}
+      }
+      return json({...snapshot,today,admin_features:adminFeatures,...(resume?{resume}:{}),
+        google_calendar_connected:proactiveGoogle?.status().connected===true,employee_today_only:todayOnly});
+    }
     if(path==='/api/office/attendance'&&request.method==='GET'){
       const items=workspace.joinableReservations().filter(item=>!todayOnly||item.date===today).map(({id,version,title,date,time,end_time,name})=>({id,version,title,date,time,end_time,name}));
       return json({items,simulation:true});
@@ -451,7 +470,7 @@ export function createOfficeService({now=()=>new Date(),gptParser=parseOfficeInt
       const result=await allocateDayPlan(plan,workspace.snapshot().meetings,today,recommendWorkspace,{distinctIndex,kind,notBefore:clock.date<today?{date:today,time:'09:00'}:clock});
       if(todayOnly)assertToday(today,workspace.referenceDate());
       if(rebookOf){result.rebook_of=rebookOf;result.rebook_version=rebookVersion;}
-      const plan_id=workspace.savePlan(result);
+      const plan_id=workspace.savePlan({...result,manual_day:today});
       return json({...result,plan_id,parser,simulation:true});
     }
     if(path==='/api/office/session'&&request.method==='POST'){

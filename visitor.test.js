@@ -11,9 +11,9 @@ function guest(day='2026-12-27'){
     saved={version:version+1,state:structuredClone(state)};
     return true;
   }};
-  return async(path,body,expected=round)=>{
+  return async(path,body,expected=round,headers={})=>{
     const req=new Request('https://example.org/api/office/'+path,{method:body?'POST':'GET',
-      headers:{'X-Visitor-Round':expected??'','Content-Type':'application/json'},body:JSON.stringify(body)});
+      headers:{...headers,'X-Visitor-Round':expected??'','Content-Type':'application/json'},body:JSON.stringify(body)});
     const response=await visitorRequest(req,storage,typeof day==='function'?day:()=>new Date(day+'T00:00:00Z'));
     assert.ok(response.ok);
     round=response.headers.get('X-Visitor-Round');
@@ -302,4 +302,23 @@ test('A moved meeting never directs a returning employee to a stale room',async(
   assert.equal((await api('workspace')).meetings.length,1);
   const check=await api('proactive/check-calendar',{});
   assert.equal(check.notices[0].moved.time,'11:38');
+});
+
+test('Manual proposals resume only with their workspace and pointer, before booking or expiry',async()=>{
+  let clock=Date.parse('2026-12-27T00:00:00Z');
+  const api=guest(()=>new Date(clock));
+  await api('workspace');
+  const draft=()=>api('day-plan',{mode:'preset',kind:'meeting',duration:30,people:3});
+  const resume=(id,client=api)=>client('workspace',undefined,undefined,{'X-Office-Plan':id});
+  const p=await draft();
+  assert.equal((await api('workspace')).resume,undefined);
+  assert.equal((await resume(p.plan_id,guest())).resume,undefined);
+  const restored=(await resume(p.plan_id)).resume;
+  assert.equal(restored.proposals[0].id,p.proposals[0].id);
+  assert.equal(restored.proposals[0].trace,undefined);
+  await api('confirm',confirm({...restored.proposals[0],plan_id:p.plan_id}));
+  assert.equal((await resume(p.plan_id)).resume,undefined);
+  const next=await draft();
+  clock+=30*60*1000;
+  assert.equal((await resume(next.plan_id)).resume,undefined);
 });

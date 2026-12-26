@@ -2043,7 +2043,7 @@ function equipmentFixture(count=3){
     comment:index===1?'The monitor is disconnected.':index===0?'The monitor works well.':'An unrelated comment.'}));
   return createEquipmentFeedback({satisfactionRows,spaceRows:[{organization_id:'org-1',space_id:'room-1',space_name:'Test room'}],sources:{'satisfaction_for_space.csv':{sha256:'test-source'}}});
 }
-function equipmentModelFixture({inspect=()=>{},mutate=value=>value,skipEvidence=false,earlyFinal=false,finalizeEmpty=false,repeat=false,extraEvidence}={}){
+function equipmentModelFixture({targetComment='The monitor is disconnected.',inspect=()=>{},mutate=value=>value,skipEvidence=false,earlyFinal=false,finalizeEmpty=false,repeat=false,extraEvidence}={}){
   let serial=0;
   return async(_url,request)=>{
     const body=JSON.parse(request.body);inspect(body);
@@ -2057,9 +2057,9 @@ function equipmentModelFixture({inspect=()=>{},mutate=value=>value,skipEvidence=
     else if(!results.some(item=>item.result?.selected_comments!==undefined))output=[call('get_feedback_status',{}),call('query_equipment_feedback',{offset:0,limit:50})];
     else if(repeat)output=[call('query_equipment_feedback',{offset:0,limit:50})];
     else if(rows.length<total)output=[call('query_equipment_feedback',{offset:rows.length,limit:50})];
-    else if(!skipEvidence&&!finalizeEmpty&&!verified.length&&rows.some(row=>row.comment==='The monitor is disconnected.'))output=[call('get_feedback_evidence',{feedback_id:rows.find(row=>row.comment==='The monitor is disconnected.').id}),...(extraEvidence?[call('get_feedback_evidence',{feedback_id:extraEvidence})]:[])];
+    else if(!skipEvidence&&!finalizeEmpty&&!verified.length&&rows.some(row=>row.comment===targetComment))output=[call('get_feedback_evidence',{feedback_id:rows.find(row=>row.comment===targetComment).id}),...(extraEvidence?[call('get_feedback_evidence',{feedback_id:extraEvidence})]:[])];
     if(!output){
-      const target=rows.find(row=>row.comment==='The monitor is disconnected.');
+      const target=rows.find(row=>row.comment===targetComment);
       const draft=mutate({summary:'Review the historical equipment feedback. Repair status is unknown.',items:finalizeEmpty||!target?[]:[{issue:'connection',evidence_ids:[target.id],reason:'A connection failure was reported; check its current condition.'}]});
       output=[{type:'message',content:[{type:'output_text',text:JSON.stringify(draft)}]}];
     }
@@ -2863,6 +2863,9 @@ test('单项配分：复用建议目录，点击X与完整说明不触发第二�
   assert.equal(ui.get('adminResults').children.filter(b=>b.dataset.suggestionSelect!==undefined).length,2);
   await ui.selectSuggestion(1);assert.equal(ui.get('adminPage').textContent,'2 / 2');assert.match(ui.get('adminResults').innerHTML,/X \/ Repeated/);
   await ui.improvementDetail('data-improvement-action');assert.match(ui.get('detailText').textContent,/Recommended action/);assert.match(ui.get('detailText').textContent,/Supporting evidence/);assert.equal(calls,1);
+  const text=ui.get('detailText').textContent;
+  assert.equal(text.split(translator('en')('suggestionStep_guide_smaller_rooms')).length-1,1);
+  assert.match(text,/Individually checked booking IDs/);
 });
 test('建议文字安全：目录、行动、依据与完整说明均转义外部字段，原文保留给证据',()=>{
   const card={kind:'equipment',issue:'connection',reason:'<img src=x onerror=alert(1)>',evidence:[{space_name:'<script>bad()</script>'}]};
@@ -3923,4 +3926,47 @@ test('管理者 AI の長文は安全な Markdown を連続表示し、MCPの引
   const calls=ui.get('callsContent').innerHTML;
   assert.match(calls,/query_reservations.*east-seat-027.*<details>/s);
   assert.doesNotMatch(calls,/<script>/);
+});
+
+test('设备分析通过 MCP 核实耗材反馈，日英显示具体处理方法，不使用固定房间编号',async()=>{
+  const data=equipmentFixture(2);
+  const record=data.records[0];
+  record.comment='ホワイトボードのペンがかすれます。';
+  const report=await analyzeEquipmentFixture(data,{targetComment:record.comment,inspect:body=>{
+    assert.ok(JSON.stringify(body.text.format.schema).includes('whiteboard_marker'));
+  },mutate:draft=>({...draft,items:[{...draft.items[0],issue:'whiteboard_marker',reason:'Marker ink skips.'}]})});
+  const item=report.items[0];
+  assert.deepEqual(item.evidence,[record]);
+  assert.match(suggestionText(item,translator('ja')),/試し書き/);
+  assert.match(suggestionText(item,translator('en')),/Refill or replace/);
+  await assert.rejects(analyzeEquipmentFixture(data,{targetComment:record.comment,skipEvidence:true,
+    mutate:draft=>({...draft,items:[{...draft.items[0],issue:'whiteboard_marker'}]})}),/agent_evidence_required/);
+});
+test('管理端预约统计与空间详情使用本地化文字',async()=>{
+  const ui=await improvementReviewUi();
+  for(const [tab,expected] of [['summary',/Cancelled bookings/],['spaces',/Capacity \(people\)/]]){
+    await ui.adminSection(tab);
+    await ui.improvementDetail('data-row');
+    const text=ui.get('detailText').textContent;
+    assert.match(text,expected);assert.match(text,/Space ID/);assert.doesNotMatch(text,/^\s*\{|space_id/);
+    ui.get('detailDialog').close();
+  }
+});
+
+test('普通模式恢复未预约的部分，不再调用 GPT 或重复已确认的预约',async()=>{
+  let calls=0;
+  const handle=createOfficeService({now:()=>new Date(today+'T00:00:00Z'),dayParser:async()=>{
+    calls++;
+    return {activities:['12:00','14:00'].map(time=>({type:'meeting',title:'Review '+time,date:today,time,window_start:null,window_end:null,
+      duration:30,people:3,features:[],participants:[],existing_id:null,unclear:[]})),questions:[]};
+  }});
+  const request=async(path,body,headers={})=>(await handle(new Request('http://demo.test/api/office/'+path,{
+    method:body?'POST':'GET',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)}))).json();
+  const plan=await request('day-plan',{message:'Two reviews',mode:'gpt',locale:'en',model:'gpt-4.1-mini'},{Authorization:'Bearer test_key_not_real_1234567890'});
+  const [a,b]=plan.proposals;
+  await request('confirm',{confirmed:true,plan_id:plan.plan_id,proposal_id:a.id,space_id:a.candidates[0].id});
+  const state=await request('workspace',undefined,{'X-Office-Plan':plan.plan_id});
+  assert.deepEqual(state.resume.proposals.map(p=>p.id),[b.id]);
+  assert.equal(calls,1);
+  assert.equal((await request('workspace')).resume,undefined);
 });
